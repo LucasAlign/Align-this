@@ -1,0 +1,19 @@
+# Replit workspace config: press Run to start the preview.
+# Before the first run, add ALIGN_USER and ALIGN_PASSWORD under Tools > Secrets.
+# The server refuses to bind to 0.0.0.0 without them.
+run = "node --env-file-if-exists=.env server/index.js"
+entrypoint = "server/index.js"
+
+[nix]
+channel = "stable-25_05"
+packages = ["nodejs_24"]
+
+[env]
+HOST = "0.0.0.0"
+PORT = "3000"
+# Allow Replit's preview pane to frame the app.
+ALIGN_FRAME_ANCESTORS = "https://replit.com https://*.replit.com https://*.replit.dev"
+
+[[ports]]
+localPort = 3000
+externalPort = 80

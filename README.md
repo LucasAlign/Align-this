@@ -12,6 +12,14 @@ node --env-file-if-exists=.env server/index.js
 
 Open http://127.0.0.1:3000. The app creates its database at `data/align.sqlite` and starts with an empty directory. No package installation is required. Back up the SQLite database using SQLite's backup tools if the app is running.
 
+## Run on Replit
+
+1. In Replit, choose **Create App → Import from GitHub** and select this repository. Don't use the Replit Agent; the included `.replit` file configures everything.
+2. Under **Tools → Secrets**, add `ALIGN_USER` and `ALIGN_PASSWORD`. Replit binds the server to `0.0.0.0`, and the server won't start there without a login.
+3. Press **Run**. The preview pane opens on port 3000 and shows a sign-in page. Sign in with those values. The Replit console logs the expected username at startup and logs each failed sign-in. If you change the secrets, press **Stop** and then **Run**.
+
+`.replit` installs Node.js 24 through Nix and sets `ALIGN_FRAME_ANCESTORS` so Replit's preview pane can frame the app. Elsewhere, the app still refuses to be framed by default.
+
 ## Outreach
 
 - Use the directory to add organizations, search and filter, or import and export CSVs. CSV import accepts up to 1,000 records with columns `name,type,focus,scope,state` plus optional fields such as `city,website,status,summary`. Import is all-or-nothing.
@@ -27,7 +35,7 @@ The search makes ten Brave Search API requests per run. Results are deduplicated
 
 ## Shared deployment
 
-For access beyond the local machine, configure `ALIGN_USER` and `ALIGN_PASSWORD`, set `HOST` as required, and put the service behind an HTTPS reverse proxy. Set `ALIGN_DATABASE` to a file on a persistent volume. The application uses one shared workspace login.
+For access beyond the local machine, configure `ALIGN_USER` and `ALIGN_PASSWORD` (browsers get a sign-in page; scripts can use HTTP Basic auth), set `HOST` as required, and put the service behind an HTTPS reverse proxy. Set `ALIGN_DATABASE` to a file on a persistent volume. The application uses one shared workspace login.
 
 ## Verification and source
 
