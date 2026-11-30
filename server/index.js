@@ -19,6 +19,8 @@ if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw new Error('DISCOVERY
 const filename = process.env.ALIGN_DATABASE === ':memory:' ? ':memory:' : resolve(process.env.ALIGN_DATABASE || 'data/align.sqlite');
 if (filename !== ':memory:') mkdirSync(dirname(filename), { recursive: true });
 const store = openStore(filename);
+const frameAncestors = process.env.ALIGN_FRAME_ANCESTORS?.trim() || "'none'";
+if (/[;,\r\n]/.test(frameAncestors)) throw new Error('ALIGN_FRAME_ANCESTORS must be a space-separated source list.');
 const digest = value => createHash('sha256').update(value).digest();
 const assets = new Map([
   ['/', ['public/index.html', 'text/html; charset=utf-8']],
@@ -46,7 +48,7 @@ async function body(request) {
 const server = createServer(async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
-  response.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  response.setHeader('Content-Security-Policy', `default-src 'self'; frame-ancestors ${frameAncestors}; base-uri 'none'; form-action 'self'`);
   if (credentials && !timingSafeEqual(digest(request.headers.authorization || ''), digest(`Basic ${credentials}`))) {
     response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Align-this", charset="UTF-8"' }).end('Authentication required');
     return;
