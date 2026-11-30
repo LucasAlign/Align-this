@@ -27,6 +27,7 @@ let signupFilter = 'All';
 
 async function request(path = '', method = 'GET', body) {
   const response = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (response.status === 401) location.reload();
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     throw new Error(error.error || 'The workspace could not be reached.');
