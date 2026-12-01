@@ -58,6 +58,21 @@ function mapDates() {
   return [...new Set([...events, today()])].sort();
 }
 
+// As in Engage's county map: stacked copies of the outline, each nudged down a little,
+// give the map a thin extruded edge, and a soft shadow underneath makes it float.
+const SLAB_LAYERS = 14;
+const SLAB_STEP = 1.4;
+const SLAB_TOP = [190, 207, 196];
+const SLAB_BOTTOM = [128, 152, 138];
+const slabColor = i => `rgb(${SLAB_TOP.map((c, k) => Math.round(c + (SLAB_BOTTOM[k] - c) * i / (SLAB_LAYERS - 1))).join(' ')})`;
+function mapSlab() {
+  const outline = map.map(({ path }) => path).join('');
+  const layers = Array.from({ length: SLAB_LAYERS }, (_, i) => SLAB_LAYERS - 1 - i)
+    .map(i => `<path d="${outline}" fill="${slabColor(i)}" stroke="${slabColor(i)}" transform="translate(0 ${((i + 1) * SLAB_STEP).toFixed(1)})"></path>`).join('');
+  return `<defs><radialGradient id="map-shadow"><stop offset="0" stop-color="#182b25" stop-opacity=".26"></stop><stop offset="1" stop-color="#182b25" stop-opacity="0"></stop></radialGradient></defs>
+    <ellipse class="map-shadow" cx="450" cy="600" rx="440" ry="42" fill="url(#map-shadow)"></ellipse><g class="map-slab" aria-hidden="true">${layers}</g>`;
+}
+
 function mapPanel() {
   const dates = mapDates();
   const index = Math.min(dateIndex ?? dates.length - 1, dates.length - 1);
@@ -72,7 +87,7 @@ function mapPanel() {
   }).join('');
   return `<section class="panel map-panel">
     <div class="panel-head"><div><h2>U.S. partner growth</h2><p>Select a state to explore organizations.</p></div><div class="map-total"><strong>${total}</strong> active partners</div></div>
-    ${map.length ? `<svg class="map" viewBox="-62 8 1025 605" role="group" aria-label="United States map by active partners">${paths}</svg>` : empty(mapError || 'Loading state boundaries…')}
+    ${map.length ? `<svg class="map" viewBox="-62 8 1025 650" role="group" aria-label="United States map by active partners">${mapSlab()}<g class="map-top">${paths}</g></svg>` : empty(mapError || 'Loading state boundaries…')}
     <div class="map-controls">${button('play', playback ? 'Pause' : 'Play history', dates.length < 2 ? 'disabled' : '')}
       <label>As of <strong>${date}</strong><input aria-label="Partner history date" id="history" type="range" min="0" max="${dates.length - 1}" value="${index}" ${dates.length < 2 ? 'disabled' : ''}></label>
       <div class="legend" aria-label="Active partners by state">${['0', '1', '2–4', '5–9', '10+'].map((label, i) => `<span><i class="level-${i}"></i>${label}</span>`).join('')}</div>
