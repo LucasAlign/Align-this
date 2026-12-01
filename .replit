@@ -4,6 +4,19 @@
 run = "node --env-file-if-exists=.env server/index.js"
 entrypoint = "server/index.js"
 
+# Newer Replit workspaces start the Run button through a workflow, not the run key above.
+[workflows]
+runButton = "Start application"
+
+[[workflows.workflow]]
+name = "Start application"
+mode = "sequential"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "node --env-file-if-exists=.env server/index.js"
+waitForPort = 3000
+
 [nix]
 channel = "stable-25_05"
 packages = ["nodejs_24"]
