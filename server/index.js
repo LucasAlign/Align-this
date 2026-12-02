@@ -34,6 +34,7 @@ const assets = new Map([
   ['/engage-suggestions.js', ['src/engage-suggestions.js', 'text/javascript; charset=utf-8']],
   ['/map.js', ['src/map.js', 'text/javascript; charset=utf-8']],
   ['/csv.js', ['src/csv.js', 'text/javascript; charset=utf-8']],
+  ['/fireworks.js', ['src/fireworks.js', 'text/javascript; charset=utf-8']],
   ['/us-states.json', ['public/us-states.json', 'application/json']],
 ]);
 

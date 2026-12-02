@@ -2,6 +2,7 @@ import { states, types, focuses, scopes, today } from './model.js';
 import { ENGAGEMENT_STATUS as statuses, ENGAGEMENT_STATUS_ORDER as statusOrder, INTERACTION_TYPE as interactions, TASK_PRIORITY as priorities, TASK_STATUS as taskStatuses } from './engage-labels.js';
 import { suggestFromInteractionNotes } from './engage-suggestions.js';
 import { countsAt, loadMap } from './map.js';
+import { createFireworks } from './fireworks.js';
 import { csvFields, downloadCsv, parseCsv } from './csv.js';
 
 const app = document.querySelector('#app');
@@ -231,6 +232,7 @@ function render() {
     if (link.hash === '#' + (page === 'organization' ? 'directory' : page)) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
   });
+  setTimeout(celebrateNext, 300);
 }
 
 function refreshMap() {
@@ -238,8 +240,50 @@ function refreshMap() {
   if (panel) panel.innerHTML = mapPanel();
 }
 
-async function refresh() {
-  data = await request();
+// As in Engage: organizations that newly became partners are celebrated over
+// their state on the map. A large jump is a first load or an import, not a
+// single change, so it is skipped.
+let celebrations = [];
+let celebrating = false;
+let fireworks;
+const partnerIds = () => new Set(data.organizations.filter(org => org.status === 'partnering').map(org => org.id));
+
+function setData(next, initial = false) {
+  const before = partnerIds();
+  data = next;
+  const fresh = [...partnerIds()].filter(id => !before.has(id));
+  if (!initial && fresh.length && fresh.length <= 3) celebrations.push(...fresh);
+}
+
+function celebrateNext() {
+  const svg = document.querySelector('.map');
+  if (celebrating || !celebrations.length || !svg || dialog.open || playback || (dateIndex ?? Infinity) < mapDates().length - 1) return;
+  const org = orgById(celebrations.shift());
+  if (!org || org.status !== 'partnering') return celebrateNext();
+  celebrating = true;
+  const area = svg.getBoundingClientRect();
+  const shape = svg.querySelector(`.map-top a[data-state="${org.state}"]`)?.getBoundingClientRect();
+  const x = shape ? shape.left + shape.width / 2 : area.left + area.width / 2;
+  const y = shape ? shape.top + shape.height / 2 : area.top + area.height / 2;
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    fireworks ||= createFireworks();
+    fireworks.launch(x, y, Math.min(area.bottom, window.innerHeight));
+  }
+  const cheer = document.createElement('div');
+  cheer.className = 'cheer';
+  cheer.setAttribute('role', 'status');
+  cheer.append(Object.assign(document.createElement('strong'), { textContent: org.name }), ' is now partnering 🎉');
+  cheer.style.top = `${Math.max(12, area.top + 8)}px`;
+  document.body.append(cheer);
+  setTimeout(() => {
+    cheer.remove();
+    celebrating = false;
+    celebrateNext();
+  }, 4200);
+}
+
+async function refresh(initial = false) {
+  setData(await request(), initial);
   render();
 }
 
@@ -430,8 +474,9 @@ window.addEventListener('hashchange', () => {
   render();
   window.scrollTo(0, 0);
 });
-refresh().catch(error => reportError(error.message));
-loadMap().then(result => { map = result; refreshMap(); }).catch(error => { mapError = error.message; refreshMap(); });
+dialog.addEventListener('close', () => setTimeout(celebrateNext, 300));
+refresh(true).catch(error => reportError(error.message));
+loadMap().then(result => { map = result; refreshMap(); setTimeout(celebrateNext, 300); }).catch(error => { mapError = error.message; refreshMap(); });
 
 setInterval(async () => {
   if (location.hash !== '#discovery' || dialog.open) return;
@@ -439,7 +484,7 @@ setInterval(async () => {
     const next = await request();
     if (location.hash === '#discovery' && !dialog.open &&
       JSON.stringify([next.candidates, next.runs]) !== JSON.stringify([data.candidates, data.runs])) {
-      data = next;
+      setData(next);
       render();
     }
   } catch {
