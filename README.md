@@ -24,7 +24,7 @@ Open http://127.0.0.1:3000. The app creates its database at `data/align.sqlite` 
 
 - Use the directory to add organizations, search and filter, or import and export CSVs. CSV import accepts up to 1,000 records with columns `name,type,focus,scope,state` plus optional fields such as `city,website,status,summary`. Import is all-or-nothing.
 - Use an organization profile to manage contacts, notes, interactions, signups, and assigned tasks. Interaction notes can suggest a follow-up for the user to review.
-- Move an organization to **Partnering** to see it on the map. Click a state to filter the directory. Map history uses the last recorded status and state for each day.
+- Move an organization to **Partnering** to see it on the map. The map celebrates with fireworks over its state, the next time the map is on screen if you made the change from a profile. Imports that add more than three partners at once are not celebrated, and fireworks are skipped when the system asks for reduced motion. Click a state to filter the directory. Map history uses the last recorded status and state for each day.
 - Use Follow-ups for open and overdue tasks, Signups for intake follow-up, and Reports for state totals and CSV export. Add signups from an organization profile.
 
 ## Discovery
