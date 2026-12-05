@@ -16,7 +16,11 @@ const enumOptions = object => Object.entries(object).map(([key, item]) => [key, 
 const statusOptions = statusOrder.map(key => [key, statuses[key].label]);
 const stateOptions = Object.entries(states).map(([code, state]) => [code, state.name]).sort((a, b) => a[1].localeCompare(b[1]));
 const filter = { q: '', state: '', type: '', status: '', focus: '', sort: 'name' };
-let data = { organizations: [], entries: [], candidates: [], runs: [] };
+// `raw` is the whole workspace; `data` is the selected app's view of it, where
+// each organization carries that app's status and history.
+let raw = { apps: [], organizations: [], entries: [], candidates: [], runs: [] };
+let data = raw;
+let appId = localStorage.getItem('align.app') || '';
 let map = [];
 let mapError = '';
 let dateIndex = null;
@@ -46,6 +50,15 @@ const button = (action, label, extra = '') => `<button type="button" data-action
 const headline = (title, description, actions = '') => `<div class="heading"><div><h1>${title}</h1><p>${description}</p></div><div class="actions">${actions}</div></div>`;
 const lastContact = id => data.entries.filter(entry => entry.org === id && entry.section === 'interactions').map(entry => entry.date).sort().at(-1);
 const orgById = id => data.organizations.find(org => org.id === id);
+const appName = (id = appId) => raw.apps.find(item => item.id === id)?.name || '';
+const appLabel = () => escape(appName());
+function derive() {
+  data = {
+    ...raw,
+    organizations: raw.organizations.filter(org => org.campaigns[appId]).map(org => ({ ...org, ...org.campaigns[appId] })),
+    entries: raw.entries.filter(entry => !entry.app || entry.app === appId),
+  };
+}
 const getEntries = section => data.entries.filter(entry => entry.section === section);
 const openTasks = () => getEntries('tasks').filter(task => task.status !== 'completed');
 const overdue = task => task.status !== 'completed' && task.dueDate && task.dueDate < today();
@@ -105,14 +118,19 @@ function filteredOrganizations() {
     .sort((a, b) => filter.sort === 'contact' ? (lastContact(b.id) || '').localeCompare(lastContact(a.id) || '') : a.name.localeCompare(b.name));
 }
 
+const alsoIn = org => {
+  const others = raw.apps.filter(item => item.id !== appId && org.campaigns[item.id]).map(item => item.name);
+  return others.length ? ` · Also ${escape(others.join(', '))}` : '';
+};
+
 function directoryTable() {
   const rows = filteredOrganizations();
   return rows.length ? `<div class="table-wrap"><table><thead><tr><th>Organization</th><th>Type</th><th>Focus</th><th>Status</th><th>Last contact</th></tr></thead><tbody>
-    ${rows.map(org => `<tr><td>${orgLink(org)}<small>${escape([org.city, org.state].filter(Boolean).join(', '))} · ${escape(org.scope)}</small></td><td>${escape(org.type)}</td><td>${escape(org.focus)}</td><td>${badge(statuses[org.status])}</td><td>${lastContact(org.id) || 'Never'}</td></tr>`).join('')}</tbody></table></div>` : empty(data.organizations.length ? 'No organizations match these filters.' : 'Add an organization, import a CSV, or review candidates from Discovery.');
+    ${rows.map(org => `<tr><td>${orgLink(org)}<small>${escape([org.city, org.state].filter(Boolean).join(', '))} · ${escape(org.scope)}${alsoIn(org)}</small></td><td>${escape(org.type)}</td><td>${escape(org.focus)}</td><td>${badge(statuses[org.status])}</td><td>${lastContact(org.id) || 'Never'}</td></tr>`).join('')}</tbody></table></div>` : empty(data.organizations.length ? 'No organizations match these filters.' : `Add an organization you're marketing ${appLabel()} to, import a CSV, or review candidates from Discovery.`);
 }
 
 function directory() {
-  return headline('Outreach directory', 'Track foster care and adoption organizations across the United States.', button('new-org', 'Add organization', 'class="primary"')) +
+  return headline(`${appLabel()} outreach`, `Track the organizations you're marketing ${appLabel()} to across the United States.`, button('new-org', 'Add organization', 'class="primary"')) +
     `<div class="metrics"><a href="#directory" data-action="partners"><strong>${data.organizations.filter(org => org.status === 'partnering').length}</strong> Partner organizations</a>
     <a href="#tasks" data-action="open-tasks"><strong>${openTasks().length}</strong> Open tasks</a>
     <a href="#tasks" data-action="overdue"><strong>${openTasks().filter(overdue).length}</strong> Overdue follow-ups</a></div>
@@ -130,7 +148,7 @@ function organizationFields(org = {}, includeStatus = true) {
     selectField('state', 'State', [['','Choose state'], ...stateOptions], org.state) + textField('city', 'City', org.city) +
     textField('address', 'Street address', org.address) + textField('website', 'Website', org.website, 'url') +
     textField('email', 'Email', org.email, 'email') + textField('phone', 'Phone', org.phone, 'tel') +
-    (includeStatus ? selectField('status', 'Status', statusOptions, org.status || 'unreached') : '') +
+    (includeStatus ? selectField('status', `Status in ${appLabel()}`, statusOptions, org.status || 'unreached') : '') +
     area('summary', 'Program details', org.summary);
 }
 
@@ -171,12 +189,20 @@ function entryList(entries, section, showOrg = false) {
 
 function profile(org) {
   if (!org) return '<p>Organization not found. <a href="#directory">Back to directory</a></p>';
+  const inApp = Boolean(org.campaigns[appId]);
+  // Contacts are shared; everything else belongs to the selected app.
+  const tabs = inApp ? Object.keys(sections) : ['Staff / Contacts'];
+  if (!inApp && selectedSection !== 'Overview' && !tabs.includes(selectedSection)) selectedSection = 'Overview';
   const section = sections[selectedSection];
+  const chips = raw.apps.filter(item => org.campaigns[item.id]).map(item => button('switch-app',
+    `${escape(item.name)} · ${escape(statuses[org.campaigns[item.id].status].label)}`, `data-value="${escape(item.id)}" aria-pressed="${item.id === appId}"`)).join('');
   const details = [['Address', [org.address, org.city, org.state].filter(Boolean).join(', ')], ['Website', org.website], ['Email', org.email], ['Phone', org.phone], ['Last contact', lastContact(org.id) || 'Never'], ['Discovered', org.discoveredOn], ['Source', org.source]];
   return `<a class="back" href="#directory">← Directory</a>` + headline(escape(org.name), escape([org.type, org.focus, org.scope, states[org.state].name].join(' · ')),
-    button('edit-org', 'Edit profile') + button('log', 'Log interaction', 'class="primary"')) +
-    `<div class="profile-status"><label>Status<select id="org-status">${options(statusOptions, org.status)}</select></label></div>
-    <div class="tabs" aria-label="Profile sections">${['Overview', ...Object.keys(sections)].map(label => button('section', label, `data-section="${label}" aria-pressed="${selectedSection === label}"`)).join('')}</div>
+    button('edit-org', 'Edit profile') + (inApp ? button('log', 'Log interaction', 'class="primary"') : '')) +
+    `<div class="app-chips" aria-label="Apps marketed to this organization">${chips}</div>
+    ${inApp ? `<div class="profile-status"><label>Status in ${appLabel()}<select id="org-status">${options(statusOptions, org.status)}</select></label>${button('remove-from-app', `Remove from ${appLabel()}`)}</div>`
+      : `<section class="panel not-in-app"><p>You aren't marketing ${appLabel()} to ${escape(org.name)} yet.</p>${button('add-to-app', `Add to ${appLabel()}`, 'class="primary"')}</section>`}
+    <div class="tabs" aria-label="Profile sections">${['Overview', ...tabs].map(label => button('section', label, `data-section="${label}" aria-pressed="${selectedSection === label}"`)).join('')}</div>
     <section class="panel"><div class="panel-head"><h2>${selectedSection}</h2>${section ? button('new-entry', 'Add ' + sectionLabels[section], `data-section="${section}" class="primary"`) : ''}</div>
       ${section ? entryList(getEntries(section).filter(entry => entry.org === org.id).reverse(), section) :
         `<dl>${details.filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${['Website','Source'].includes(label) ? `<a href="${escape(value)}" target="_blank" rel="noopener noreferrer">${escape(value)}</a>` : escape(value)}</dd></div>`).join('')}</dl>
@@ -187,13 +213,13 @@ function profile(org) {
 function tasksPage() {
   const rows = taskFilter === 'all' ? getEntries('tasks') : taskFilter === 'overdue' ? openTasks().filter(overdue) : openTasks();
   rows.sort((a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999'));
-  return headline('Follow-ups', 'Review open, overdue, and completed outreach tasks.') +
+  return headline('Follow-ups', `Review open, overdue, and completed ${appLabel()} outreach tasks.`) +
     `<section class="panel"><div class="tabs">${[['open','Open'],['overdue','Overdue'],['all','All']].map(([value,label]) => button('task-filter', label, `data-value="${value}" aria-pressed="${taskFilter === value}"`)).join('')}</div>${entryList(rows, 'tasks', true)}</section>`;
 }
 
 function signupsPage() {
   const rows = getEntries('signups').filter(entry => signupFilter === 'All' || entry.status === signupFilter);
-  return headline('Signups', 'View signup interests and follow-up status across organizations.', button('export-signups', 'Export CSV')) +
+  return headline('Signups', `View ${appLabel()} signup interests and follow-up status across organizations.`, button('export-signups', 'Export CSV')) +
     `<section class="panel"><div class="tabs">${['All','New','Needs follow-up','Connected'].map(label => button('signup-filter', label, `data-value="${label}" aria-pressed="${signupFilter === label}"`)).join('')}</div>${entryList(rows, 'signups', true)}</section>`;
 }
 
@@ -208,12 +234,12 @@ function reportRows() {
 
 function reportsPage() {
   const rows = reportRows();
-  return headline('Outreach reports', 'Compare outreach and partnerships by state.', button('export-report', 'Export CSV')) +
+  return headline('Outreach reports', `Compare ${appLabel()} outreach and partnerships by state.`, button('export-report', 'Export CSV')) +
     `<section class="panel"><h2>State totals</h2>${rows.length ? `<div class="table-wrap"><table><thead><tr><th>State</th><th>Organizations</th><th>Active partners</th><th>Interactions</th><th>Open tasks</th></tr></thead><tbody>${rows.map(row => `<tr>${Object.values(row).map(value => `<td>${escape(value)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : empty('State totals will appear when organizations are added.')}</section>`;
 }
 
 function discoveryPage() {
-  return headline('Organization discovery', data.discoveryEnabled ? `Runs daily at ${String(data.discoveryHour).padStart(2,'0')}:00 Eastern. Review candidates before adding them to outreach.` : 'Set DISCOVERY_SOURCE=swan or configure BRAVE_SEARCH_API_KEY on the server to enable daily discovery.') +
+  return headline('Organization discovery', data.discoveryEnabled ? `Runs daily at ${String(data.discoveryHour).padStart(2,'0')}:00 Eastern. Review candidates before adding them to ${appLabel()} outreach.` : 'Set DISCOVERY_SOURCE=swan or configure BRAVE_SEARCH_API_KEY on the server to enable daily discovery.') +
     `<section class="panel"><h2>Review queue</h2>${data.candidates.length ? `<div class="entries">${data.candidates.map(item => `<article><div><h3>${escape(item.name)}</h3><p>${states[item.state].name} · Found ${item.discoveredOn}</p><p>${escape(item.summary)}</p><a href="${escape(item.source)}" target="_blank" rel="noopener noreferrer">View source</a></div><div class="actions">${button('approve','Review',`data-id="${item.id}" class="primary"`)}${button('dismiss','Dismiss',`data-id="${item.id}"`)}</div></article>`).join('')}</div>` : empty('No candidates waiting for review.')}</section>
     <section class="panel"><h2>Run history</h2>${data.runs.length ? `<ul>${data.runs.map(run => `<li>${run.day} · ${escape(run.status)}${run.area ? ' · ' + escape(run.area) : ''}${run.added !== undefined ? ` · ${run.added} new candidates` : ''}${run.error ? ` · ${escape(run.error)}` : ''}</li>`).join('')}</ul>` : empty('No discovery runs yet.')}</section>`;
 }
@@ -227,7 +253,7 @@ function render() {
     playback = null;
   }
   const views = { directory, tasks: tasksPage, signups: signupsPage, reports: reportsPage, discovery: discoveryPage };
-  app.innerHTML = page === 'organization' ? profile(orgById(id)) : (views[page] || directory)();
+  app.innerHTML = page === 'organization' ? profile(orgById(id) || raw.organizations.find(org => org.id === id)) : (views[page] || directory)();
   document.querySelectorAll('nav a').forEach(link => {
     if (link.hash === '#' + (page === 'organization' ? 'directory' : page)) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
@@ -250,7 +276,14 @@ const partnerIds = () => new Set(data.organizations.filter(org => org.status ===
 
 function setData(next, initial = false) {
   const before = partnerIds();
-  data = next;
+  raw = next;
+  if (!raw.apps.some(item => item.id === appId)) {
+    // Open the first app that has organizations, so existing work is visible.
+    appId = (raw.apps.find(item => raw.organizations.some(org => org.campaigns[item.id])) || raw.apps[0])?.id || '';
+    initial = true;
+  }
+  derive();
+  renderSwitcher();
   const fresh = [...partnerIds()].filter(id => !before.has(id));
   if (!initial && fresh.length && fresh.length <= 3) celebrations.push(...fresh);
 }
@@ -272,7 +305,7 @@ function celebrateNext() {
   const cheer = document.createElement('div');
   cheer.className = 'cheer';
   cheer.setAttribute('role', 'status');
-  cheer.append(Object.assign(document.createElement('strong'), { textContent: org.name }), ' is now partnering 🎉');
+  cheer.append(Object.assign(document.createElement('strong'), { textContent: org.name }), ` is now a ${appName()} partner 🎉`);
   cheer.style.top = `${Math.max(12, area.top + 8)}px`;
   document.body.append(cheer);
   setTimeout(() => {
@@ -280,6 +313,25 @@ function celebrateNext() {
     celebrating = false;
     celebrateNext();
   }, 4200);
+}
+
+function renderSwitcher() {
+  document.querySelector('#app-switch').innerHTML = raw.apps.map(item =>
+    `<button type="button" data-action="switch-app" data-value="${escape(item.id)}" aria-pressed="${item.id === appId}">${escape(item.name)}</button>`).join('') +
+    '<button type="button" data-action="add-app" aria-label="Add app" title="Add app">+</button>';
+}
+
+function switchApp(id) {
+  if (!raw.apps.some(item => item.id === id)) return;
+  appId = id;
+  localStorage.setItem('align.app', id);
+  celebrations = [];
+  clearInterval(playback);
+  playback = null;
+  dateIndex = null;
+  derive();
+  renderSwitcher();
+  render();
 }
 
 async function refresh(initial = false) {
@@ -317,15 +369,15 @@ function edit(title, fields, save, label = 'Save') {
 }
 
 function editOrg(org) {
-  edit(org ? 'Edit organization' : 'Add organization', organizationFields(org), async values => {
-    await request(org ? '/organizations/' + org.id : '/organizations', org ? 'PUT' : 'POST', values);
+  edit(org ? 'Edit organization' : `Add organization to ${appLabel()}`, organizationFields(org, !org), async values => {
+    await request(org ? '/organizations/' + org.id : '/organizations', org ? 'PUT' : 'POST', { ...values, app: appId });
   });
 }
 
 function editEntry(org, section, entry) {
   const label = sectionLabels[section];
   edit(entry?.id ? 'Edit ' + label : 'Add ' + label, entryFields(section, entry), async values => {
-    await request(`/organizations/${org}/${section}${entry?.id ? '/' + entry.id : ''}`, entry?.id ? 'PUT' : 'POST', values);
+    await request(`/organizations/${org}/${section}${entry?.id ? '/' + entry.id : ''}`, entry?.id ? 'PUT' : 'POST', { ...values, app: appId });
     if (section === 'interactions' && values.suggest) {
       const suggestion = suggestFromInteractionNotes(values.notes, today()).followUp;
       if (suggestion) return () => editEntry(org, 'tasks', suggestion);
@@ -377,11 +429,11 @@ app.addEventListener('change', async event => {
     }
     if (input.id === 'org-status') {
       const org = orgById(selectedId);
-      await request('/organizations/' + org.id, 'PUT', { ...org, status: input.value });
+      await request(`/organizations/${org.id}/campaigns/${appId}`, 'PUT', { status: input.value });
       await refresh();
     }
   } catch (error) {
-    if (input.id === 'org-status') input.value = orgById(selectedId).status;
+    if (input.id === 'org-status') input.value = orgById(selectedId)?.status;
     reportError(error.message);
   }
 });
@@ -391,9 +443,10 @@ app.addEventListener('click', async event => {
   if (!control) return;
   const { action, id, section, state, value } = control.dataset;
   const entry = data.entries.find(item => item.id === id);
-  const org = orgById(selectedId);
+  const org = orgById(selectedId) || raw.organizations.find(item => item.id === selectedId);
   try {
     switch (action) {
+      case 'switch-app': switchApp(value); break;
       case 'state':
         event.preventDefault();
         setDirectoryFilter('state', filter.state === state ? '' : state);
@@ -428,6 +481,18 @@ app.addEventListener('click', async event => {
       case 'signup-filter': signupFilter = value; render(); break;
       case 'section': selectedSection = section; render(); break;
       case 'new-org': editOrg(); break;
+      case 'add-to-app':
+        await request(`/organizations/${selectedId}/campaigns/${appId}`, 'PUT', { status: 'unreached' });
+        await refresh();
+        break;
+      case 'remove-from-app': {
+        const only = Object.keys(org.campaigns).length === 1;
+        edit(`Remove from ${appLabel()}`, `<p class="wide">Remove ${escape(org.name)} from ${appLabel()}? Its ${appLabel()} status, interactions, tasks, notes, and signups will be deleted.${only ? ` It isn't in any other app, so the organization and its contacts will be deleted too.` : ''}</p>`, async () => {
+          const result = await request(`/organizations/${org.id}/campaigns/${appId}`, 'DELETE');
+          if (result.deleted) return () => { location.hash = '#directory'; };
+        }, 'Remove');
+        break;
+      }
       case 'edit-org': editOrg(org); break;
       case 'log': editEntry(org.id, 'interactions'); break;
       case 'new-entry': editEntry(org.id, section); break;
@@ -441,22 +506,22 @@ app.addEventListener('click', async event => {
           await request(`/organizations/${entry.org}/${entry.section}/${entry.id}`, 'DELETE');
         }, 'Remove');
         break;
-      case 'export': downloadCsv('organizations.csv', csvFields, filteredOrganizations()); break;
-      case 'export-report': downloadCsv('outreach-by-state.csv', ['state','organizations','partners','interactions','openTasks'], reportRows()); break;
-      case 'export-signups': downloadCsv('signups.csv', ['organization','name','email','interest','status'], getEntries('signups').map(item => ({ ...item, organization: orgById(item.org).name }))); break;
+      case 'export': downloadCsv(`${appId}-organizations.csv`, csvFields, filteredOrganizations()); break;
+      case 'export-report': downloadCsv(`${appId}-outreach-by-state.csv`, ['state','organizations','partners','interactions','openTasks'], reportRows()); break;
+      case 'export-signups': downloadCsv(`${appId}-signups.csv`, ['organization','name','email','interest','status'], getEntries('signups').map(item => ({ ...item, organization: orgById(item.org).name }))); break;
       case 'import':
-        edit('Import organizations', '<p class="wide">Use a CSV with columns name, type, focus, scope, and state. Use two-letter state codes and the same type, focus, and scope values as the organization form.</p><label class="wide">CSV file<input name="file" type="file" accept=".csv,text/csv" required></label>', async ({ file }) => {
+        edit('Import organizations', `<p class="wide">Organizations are added to ${appLabel()}. Use a CSV with columns name, type, focus, scope, and state. Use two-letter state codes and the same type, focus, and scope values as the organization form.</p><label class="wide">CSV file<input name="file" type="file" accept=".csv,text/csv" required></label>`, async ({ file }) => {
           if (file.size > 1_000_000) throw new Error('Choose a file smaller than 1 MB.');
           const rows = parseCsv(await file.text());
           if (!rows.length) throw new Error('The file contains no organizations.');
-          await request('/import', 'POST', rows);
+          await request('/import', 'POST', { app: appId, rows });
         }, 'Import');
         break;
       case 'approve': {
         const candidate = data.candidates.find(item => item.id === id);
         edit('Review discovered organization', organizationFields(candidate, false), async values => {
-          await request('/candidates/' + id, 'POST', { ...values, action: 'approve' });
-        }, 'Add as unreached');
+          await request('/candidates/' + id, 'POST', { ...values, action: 'approve', app: appId });
+        }, `Add to ${appLabel()} as unreached`);
         break;
       }
       case 'dismiss':
@@ -473,6 +538,16 @@ app.addEventListener('click', async event => {
 window.addEventListener('hashchange', () => {
   render();
   window.scrollTo(0, 0);
+});
+document.querySelector('#app-switch').addEventListener('click', event => {
+  const control = event.target.closest('[data-action]');
+  if (control?.dataset.action === 'switch-app') switchApp(control.dataset.value);
+  if (control?.dataset.action === 'add-app') {
+    edit('Add app', `<p class="wide">Each app has its own outreach list, statuses, and follow-ups. Organizations and their contacts are shared.</p>${textField('name', 'App name', '', 'text', true)}`, async values => {
+      const added = await request('/apps', 'POST', values);
+      return () => switchApp(added.id);
+    }, 'Add app');
+  }
 });
 dialog.addEventListener('close', () => setTimeout(celebrateNext, 300));
 refresh(true).catch(error => reportError(error.message));

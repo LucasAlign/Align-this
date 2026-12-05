@@ -110,9 +110,14 @@ const server = createServer(async (request, response) => {
     }
     const input = method === 'DELETE' ? null : await body(request);
     if (path === '/api/organizations' && method === 'POST') return json(201, store.organization(input));
-    if (path === '/api/import' && method === 'POST' && Array.isArray(input) && input.length <= 1000) return json(201, store.importOrganizations(input));
+    if (path === '/api/import' && method === 'POST' && Array.isArray(input?.rows) && input.rows.length <= 1000) return json(201, store.importOrganizations(input.rows, input.app));
+    if (path === '/api/apps' && method === 'POST') return json(201, store.addApp(input));
     const [, , resource, id, section, entryId, ...extra] = path.split('/');
     if (extra.length) return json(404, { error: 'Not found.' });
+    if (resource === 'organizations' && id && section === 'campaigns' && entryId) {
+      if (method === 'PUT') return json(200, store.campaign(id, entryId, input.status));
+      if (method === 'DELETE') return json(200, store.removeCampaign(id, entryId));
+    }
     if (resource === 'organizations' && id) {
       if (!section && method === 'PUT') return json(200, store.organization(input, id));
       if (section && !entryId && method === 'POST') return json(201, store.entry(id, section, input));

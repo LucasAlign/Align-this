@@ -24,6 +24,14 @@ export function website(value) {
   }
 }
 
+// Each app (Steward, Wraparound, ...) markets to organizations independently.
+// An organization is stored once; its per-app status and partner history live
+// in organization.campaigns[appId], and per-app entries carry an `app` field.
+// Contacts are people at the organization, so they are shared across apps.
+const DEFAULT_APPS = [['steward', 'Steward'], ['wraparound', 'Wraparound'], ['sbra-collab', 'SBRA collab']];
+const LEGACY_APP = 'wraparound';
+const SHARED_SECTIONS = new Set(['contacts']);
+
 const normalize = value => value.toLowerCase().replace(/[^a-z0-9]/g, '');
 const domain = url => url ? new URL(url).hostname.replace(/^www\./, '') : '';
 function validDate(value) {
@@ -32,7 +40,7 @@ function validDate(value) {
 }
 
 export function openStore(filename) {
-  const db = new DatabaseSync(filename);
+  const db = filename instanceof DatabaseSync ? filename : new DatabaseSync(filename);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
@@ -44,6 +52,7 @@ export function openStore(filename) {
     CREATE INDEX IF NOT EXISTS entries_org ON entries(org, section);
     CREATE TABLE IF NOT EXISTS candidates (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS discovery_runs (day TEXT PRIMARY KEY, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS apps (id TEXT PRIMARY KEY, data TEXT NOT NULL);
   `);
   const read = (table, id) => JSON.parse(db.prepare(`SELECT data FROM ${table} WHERE id = ?`).get(id)?.data || 'null');
   const list = table => db.prepare(`SELECT data FROM ${table}`).all().map(row => JSON.parse(row.data));
@@ -60,47 +69,127 @@ export function openStore(filename) {
     }
   };
 
+  const apps = () => list('apps').sort((a, b) => a.order - b.order);
+  const app = id => {
+    const item = read('apps', clean(id, 80));
+    if (!item) throw new Error('Choose an app.');
+    return item.id;
+  };
+  const status = value => {
+    const result = value || 'unreached';
+    if (!ENGAGEMENT_STATUS_ORDER.includes(result)) throw new Error('Choose a valid status.');
+    return result;
+  };
+  const mark = (org, appId, value) => {
+    const campaign = org.campaigns[appId];
+    if (campaign?.status === value) return;
+    org.campaigns[appId] = { status: value, history: [...campaign?.history || [], { date: today(), state: org.state, partnering: value === 'partnering' }] };
+  };
+
+  transaction(() => {
+    if (!apps().length) DEFAULT_APPS.forEach(([id, name], order) => put('apps', { id, name, order }));
+    // Organizations from before apps existed belong to Wraparound.
+    for (const org of list('organizations').filter(item => !item.campaigns)) {
+      const { status: legacy = 'unreached', history = [], ...rest } = org;
+      put('organizations', { ...rest, campaigns: { [LEGACY_APP]: { status: legacy, history } } });
+    }
+    for (const row of db.prepare('SELECT data FROM entries').all()) {
+      const item = JSON.parse(row.data);
+      if (!item.app && !SHARED_SECTIONS.has(item.section)) {
+        db.prepare('UPDATE entries SET data=? WHERE id=?').run(JSON.stringify({ ...item, app: LEGACY_APP }), item.id);
+      }
+    }
+  });
+
+  // Creating an organization adds it to input.app. If it already exists
+  // (same name and location) but not in that app, it is added to the app.
   function organization(input, id) {
     const previous = id ? read('organizations', id) : null;
     if (id && !previous) throw new Error('Organization not found.');
     const name = clean(input.name, 200);
     const state = clean(input.state, 2).toUpperCase();
-    const status = input.status || 'unreached';
     if (!name || !Object.hasOwn(states, state) || !types.includes(input.type) ||
-      !focuses.includes(input.focus) || !scopes.includes(input.scope) ||
-      !ENGAGEMENT_STATUS_ORDER.includes(status)) throw new Error('Enter a name, U.S. state, type, focus, scope, and valid status.');
+      !focuses.includes(input.focus) || !scopes.includes(input.scope)) throw new Error('Enter a name, U.S. state, type, focus, and scope.');
+    const appId = id ? null : app(input.app);
+    const initial = id ? null : status(input.status);
     const site = website(input.website);
     if (input.website && !site) throw new Error('Enter a valid HTTP or HTTPS website.');
-    const duplicate = list('organizations').some(item => item.id !== id &&
+    const duplicate = list('organizations').find(item => item.id !== id &&
       normalize(item.name) === normalize(name) && item.state === state &&
       (!item.city || !input.city || normalize(item.city) === normalize(input.city)));
-    if (duplicate) throw new Error('An organization with this name and location already exists.');
-    const history = previous?.history || [];
-    if (previous?.status !== status || previous?.state !== state) {
-      history.push({ date: today(), state, partnering: status === 'partnering' });
+    if (duplicate && appId && !duplicate.campaigns[appId]) {
+      mark(duplicate, appId, initial);
+      put('organizations', duplicate);
+      return duplicate;
     }
+    if (duplicate) throw new Error('An organization with this name and location already exists.');
+    const campaigns = structuredClone(previous?.campaigns || {});
     const item = {
-      id: id || randomUUID(), name, state, status, history,
+      id: id || randomUUID(), name, state, campaigns,
       type: input.type, focus: input.focus, scope: input.scope, website: site,
       city: clean(input.city, 120), address: clean(input.address, 300),
       email: clean(input.email, 250), phone: clean(input.phone, 60),
       summary: clean(input.summary), source: previous?.source || website(input.source),
       discoveredOn: previous?.discoveredOn || (validDate(clean(input.discoveredOn)) ? input.discoveredOn : ''),
     };
+    if (appId) mark(item, appId, initial);
+    // A move is recorded in every app's history so each map follows it.
+    if (previous && previous.state !== state) {
+      for (const campaign of Object.values(campaigns)) campaign.history.push({ date: today(), state, partnering: campaign.status === 'partnering' });
+    }
     put('organizations', item);
     return item;
   }
 
+  function campaign(orgId, appId, value) {
+    const org = read('organizations', orgId);
+    if (!org) throw new Error('Organization not found.');
+    mark(org, app(appId), status(value));
+    put('organizations', org);
+    return org;
+  }
+
+  // Removing an organization from its last app deletes it entirely.
+  function removeCampaign(orgId, appId) {
+    const org = read('organizations', orgId);
+    if (!org?.campaigns[appId]) throw new Error('This organization is not in that app.');
+    delete org.campaigns[appId];
+    db.prepare("DELETE FROM entries WHERE org=? AND json_extract(data, '$.app')=?").run(orgId, appId);
+    if (Object.keys(org.campaigns).length) {
+      put('organizations', org);
+      return { deleted: false };
+    }
+    db.prepare('DELETE FROM entries WHERE org=?').run(orgId);
+    db.prepare('DELETE FROM organizations WHERE id=?').run(orgId);
+    return { deleted: true };
+  }
+
+  function addApp(input) {
+    const name = clean(input.name, 60);
+    if (!name) throw new Error('Enter an app name.');
+    const existing = apps();
+    if (existing.some(item => normalize(item.name) === normalize(name))) throw new Error('That app already exists.');
+    const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'app';
+    let id = base;
+    for (let n = 2; read('apps', id); n++) id = `${base}-${n}`;
+    const item = { id, name, order: Math.max(-1, ...existing.map(entry => entry.order)) + 1 };
+    put('apps', item);
+    return item;
+  }
+
   function entry(org, section, input, id) {
-    if (!read('organizations', org) || !Object.hasOwn(fields, section)) throw new Error('Invalid profile section.');
+    const owner = read('organizations', org);
+    if (!owner || !Object.hasOwn(fields, section)) throw new Error('Invalid profile section.');
     const previous = id && db.prepare('SELECT data FROM entries WHERE id=? AND org=? AND section=?').get(id, org, section);
     if (id && !previous) throw new Error('Entry not found.');
+    const appId = SHARED_SECTIONS.has(section) ? undefined : previous ? JSON.parse(previous.data).app : clean(input.app, 80);
+    if (!SHARED_SECTIONS.has(section) && !owner.campaigns[appId]) throw new Error('Add this organization to the app first.');
     const values = Object.fromEntries(fields[section].map(key => [key, clean(input[key] ?? (previous ? JSON.parse(previous.data)[key] : ''))]));
     if (!values[fields[section][0]]) throw new Error('Fill in the required field.');
     if (section === 'interactions' && (!Object.hasOwn(INTERACTION_TYPE, values.type) || !validDate(values.date) || !values.subject)) throw new Error('Enter a valid interaction type, date, and subject.');
     if (section === 'tasks' && (!Object.hasOwn(TASK_PRIORITY, values.priority) || !Object.hasOwn(TASK_STATUS, values.status) || (values.dueDate && !validDate(values.dueDate)))) throw new Error('Enter a valid task priority, status, and due date.');
     if (section === 'signups' && !['New', 'Needs follow-up', 'Connected'].includes(values.status)) throw new Error('Choose a signup status.');
-    const item = { ...values, id: id || randomUUID(), org, section, createdOn: previous ? JSON.parse(previous.data).createdOn : today() };
+    const item = { ...values, id: id || randomUUID(), org, section, app: appId, createdOn: previous ? JSON.parse(previous.data).createdOn : today() };
     db.prepare('INSERT INTO entries VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
       .run(item.id, org, section, JSON.stringify(item));
     return item;
@@ -109,19 +198,23 @@ export function openStore(filename) {
   return {
     db,
     snapshot: () => ({
+      apps: apps(),
       organizations: list('organizations'),
       entries: list('entries'),
       candidates: list('candidates').filter(item => item.status === 'pending'),
       runs: db.prepare('SELECT data FROM discovery_runs ORDER BY day DESC LIMIT 14').all().map(row => JSON.parse(row.data)),
     }),
     organization: (input, id) => transaction(() => organization(input, id)),
+    campaign: (org, appId, value) => transaction(() => campaign(org, appId, value)),
+    removeCampaign: (org, appId) => transaction(() => removeCampaign(org, appId)),
+    addApp: input => transaction(() => addApp(input)),
     entry,
     deleteEntry: (org, section, id) => db.prepare('DELETE FROM entries WHERE org=? AND section=? AND id=?').run(org, section, id),
-    importOrganizations: rows => transaction(() => rows.map(row => organization(row))),
+    importOrganizations: (rows, appId) => transaction(() => rows.map(row => organization({ ...row, app: appId }))),
     resolveCandidate: (id, action, input) => transaction(() => {
       const candidate = read('candidates', id);
       if (!candidate || candidate.status !== 'pending') throw new Error('Candidate already reviewed.');
-      if (action === 'approve') organization({ ...input, status: 'unreached', source: candidate.source, discoveredOn: candidate.discoveredOn });
+      if (action === 'approve') organization({ ...input, app: input.app, status: 'unreached', source: candidate.source, discoveredOn: candidate.discoveredOn });
       candidate.status = action === 'approve' ? 'approved' : 'dismissed';
       put('candidates', candidate);
     }),

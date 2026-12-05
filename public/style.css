@@ -12,3 +12,6 @@ main{max-width:1230px;margin:auto;padding:2.2rem 1.25rem 4rem}.heading,.panel-he
 .cheer{position:fixed;left:50%;translate:-50% 0;z-index:21;pointer-events:none;padding:.45rem .95rem;border-radius:999px;background:var(--ink);color:#fff;font-size:.88rem;white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,.18);animation:cheer 4.2s ease both}.cheer strong{font-weight:650}
 @keyframes cheer{0%{opacity:0;transform:translateY(-8px) scale(.96)}8%,85%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-4px)}}
 @media(prefers-reduced-motion:reduce){.cheer{animation:none}}
+.app-switch{display:flex;gap:.2rem;padding:.2rem;border-radius:10px;background:#1c4035;margin-right:auto}.app-switch button{border:0;background:transparent;color:#d5e9df;padding:.42rem .8rem;font-size:.92rem}.app-switch button:hover{background:#2b5447}.app-switch button[aria-pressed=true]{background:#bfebbd;color:#183429}
+.app-chips{display:flex;flex-wrap:wrap;gap:.4rem;margin-bottom:.9rem}.app-chips button{padding:.3rem .7rem;font-size:.83rem;border-radius:999px}.app-chips button[aria-pressed=true]{background:#d8eee0;border-color:#9ac6a9;color:#144632}
+.profile-status{display:flex;align-items:end;gap:.6rem;max-width:none}.profile-status label{width:250px}.not-in-app{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}.not-in-app p{margin:0}
