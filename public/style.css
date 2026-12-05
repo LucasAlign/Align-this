@@ -15,3 +15,4 @@ main{max-width:1230px;margin:auto;padding:2.2rem 1.25rem 4rem}.heading,.panel-he
 .app-switch{display:flex;gap:.2rem;padding:.2rem;border-radius:10px;background:#1c4035;margin-right:auto}.app-switch button{border:0;background:transparent;color:#d5e9df;padding:.42rem .8rem;font-size:.92rem}.app-switch button:hover{background:#2b5447}.app-switch button[aria-pressed=true]{background:#bfebbd;color:#183429}
 .app-chips{display:flex;flex-wrap:wrap;gap:.4rem;margin-bottom:.9rem}.app-chips button{padding:.3rem .7rem;font-size:.83rem;border-radius:999px}.app-chips button[aria-pressed=true]{background:#d8eee0;border-color:#9ac6a9;color:#144632}
 .profile-status{display:flex;align-items:end;gap:.6rem;max-width:none}.profile-status label{width:250px}.not-in-app{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}.not-in-app p{margin:0}
+dialog .entries{margin:.5rem 0 1rem}

@@ -22,7 +22,7 @@ Open http://127.0.0.1:3000. The app creates its database at `data/align.sqlite` 
 
 ## Apps
 
-Align-this tracks marketing outreach for several apps: Steward, Wraparound, and SBRA collab to start. Pick an app in the top bar to see only the organizations you're marketing it to. Use **+** to add another app.
+Align-this tracks marketing outreach for several apps: Steward, Wraparound, and SBRA collab to start. Pick an app in the top bar to see only the organizations you're marketing it to. Use **+** to add another app, and **⋯** (Manage apps) to rename or delete apps. Deleting an app needs you to type its name. It removes the app's statuses and entries, and deletes organizations that were only in that app, along with their contacts. At least one app must remain.
 
 - Each organization is stored once, with its details and staff contacts shared across apps.
 - Each app has its own status and partner history for the organization, plus its own interactions, tasks, notes, and signups. The map, follow-ups, signups, and reports show the selected app.

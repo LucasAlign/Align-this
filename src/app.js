@@ -318,7 +318,8 @@ function celebrateNext() {
 function renderSwitcher() {
   document.querySelector('#app-switch').innerHTML = raw.apps.map(item =>
     `<button type="button" data-action="switch-app" data-value="${escape(item.id)}" aria-pressed="${item.id === appId}">${escape(item.name)}</button>`).join('') +
-    '<button type="button" data-action="add-app" aria-label="Add app" title="Add app">+</button>';
+    '<button type="button" data-action="add-app" aria-label="Add app" title="Add app">+</button>' +
+    '<button type="button" data-action="manage-apps" aria-label="Manage apps" title="Manage apps">⋯</button>';
 }
 
 function switchApp(id) {
@@ -542,12 +543,53 @@ window.addEventListener('hashchange', () => {
 document.querySelector('#app-switch').addEventListener('click', event => {
   const control = event.target.closest('[data-action]');
   if (control?.dataset.action === 'switch-app') switchApp(control.dataset.value);
+  if (control?.dataset.action === 'manage-apps') manageApps();
   if (control?.dataset.action === 'add-app') {
     edit('Add app', `<p class="wide">Each app has its own outreach list, statuses, and follow-ups. Organizations and their contacts are shared.</p>${textField('name', 'App name', '', 'text', true)}`, async values => {
       const added = await request('/apps', 'POST', values);
       return () => switchApp(added.id);
     }, 'Add app');
   }
+});
+function manageApps() {
+  if (dialog.open) dialog.close();
+  dialog.innerHTML = `<div class="panel-head"><h2>Manage apps</h2><button type="button" data-close aria-label="Close">×</button></div>
+    <div class="entries">${raw.apps.map(item => {
+      const count = raw.organizations.filter(org => org.campaigns[item.id]).length;
+      return `<article><div><h3>${escape(item.name)}</h3><p>${count} organization${count === 1 ? '' : 's'}</p></div>
+        <div class="actions">${button('rename-app', 'Rename', `data-value="${escape(item.id)}"`)}${button('delete-app', 'Delete', `data-value="${escape(item.id)}"${raw.apps.length === 1 ? ' disabled title="Keep at least one app"' : ''}`)}</div></article>`;
+    }).join('')}</div>
+    <div class="actions end">${button('add-app', 'Add app', 'class="primary"')}</div>`;
+  dialog.setAttribute('aria-label', 'Manage apps');
+  dialog.showModal();
+}
+
+function renameApp(item) {
+  edit(`Rename ${escape(item.name)}`, textField('name', 'App name', item.name, 'text', true), async values => {
+    await request('/apps/' + item.id, 'PUT', values);
+    return manageApps;
+  }, 'Rename');
+}
+
+function deleteApp(item) {
+  const name = escape(item.name);
+  const orgs = raw.organizations.filter(org => org.campaigns[item.id]);
+  const only = orgs.filter(org => Object.keys(org.campaigns).length === 1).length;
+  const entries = raw.entries.filter(entry => entry.app === item.id).length;
+  edit(`Delete ${name}`, `<p class="wide">This permanently deletes ${name} and its status for ${orgs.length} organization${orgs.length === 1 ? '' : 's'}${entries ? `, plus ${entries} ${entries === 1 ? 'entry' : 'entries'} (interactions, tasks, notes, and signups)` : ''}.${only ? ` ${only} organization${only === 1 ? ' is' : 's are'} only in ${name} and will be deleted with ${only === 1 ? 'its' : 'their'} contacts.` : ' Organizations stay in your other apps.'}</p>
+    <label class="wide"><span>Type <strong>${name}</strong> to confirm</span><input name="confirm" autocomplete="off" required></label>`, async values => {
+    await request('/apps/' + item.id, 'DELETE', values);
+    return manageApps;
+  }, 'Delete app');
+}
+
+dialog.addEventListener('click', event => {
+  const control = event.target.closest('[data-action]');
+  const item = raw.apps.find(entry => entry.id === control?.dataset.value);
+  if (event.target.closest('[data-close]') && !dialog.querySelector('form')) dialog.close();
+  if (control?.dataset.action === 'rename-app') renameApp(item);
+  if (control?.dataset.action === 'delete-app') deleteApp(item);
+  if (control?.dataset.action === 'add-app') document.querySelector('#app-switch [data-action=add-app]').click();
 });
 dialog.addEventListener('close', () => setTimeout(celebrateNext, 300));
 refresh(true).catch(error => reportError(error.message));

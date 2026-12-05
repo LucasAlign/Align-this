@@ -22,6 +22,9 @@ try {
   assert.equal(snapshot.organizations[0].campaigns.steward.history[0].partnering, true);
   await json('/api/organizations/' + org.id + '/campaigns/wraparound', 'PUT', { status: 'potential' });
   assert.equal((await json('/api')).organizations[0].campaigns.wraparound.status, 'potential');
+  await json('/api/apps/wraparound', 'PUT', { name: 'Wrap' });
+  await json('/api/apps/wraparound', 'DELETE', { confirm: 'Wrap' });
+  assert.deepEqual((await json('/api')).apps.map(app => app.id), ['steward', 'sbra-collab']);
   assert.equal(snapshot.entries[0].status, 'completed');
   for (const path of ['/', '/app.js', '/map.js', '/style.css', '/us-states.json']) assert.ok((await fetch(base + path)).ok);
   console.log('HTTP workflow and asset smoke checks passed.');

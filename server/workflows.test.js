@@ -57,6 +57,31 @@ test('keeps a separate status and history for each app', () => {
   store.db.close();
 });
 
+test('renames and deletes apps, keeping organizations other apps still use', () => {
+  const store = openStore(':memory:');
+  const shared = store.organization({ ...organization, app: 'steward', status: 'partnering' });
+  store.organization({ ...organization, app: 'sbra-collab' });
+  const only = store.organization({ ...organization, name: 'Only SBRA', app: 'sbra-collab' });
+  store.entry(only.id, 'contacts', { name: 'Sam' });
+  store.entry(shared.id, 'tasks', { title: 'SBRA call', priority: 'low', status: 'open', app: 'sbra-collab' });
+  store.entry(shared.id, 'tasks', { title: 'Steward call', priority: 'low', status: 'open', app: 'steward' });
+
+  assert.equal(store.renameApp('sbra-collab', { name: 'SBRA Collaborative' }).name, 'SBRA Collaborative');
+  assert.throws(() => store.renameApp('steward', { name: 'wraparound' }), /already exists/);
+  assert.equal(store.renameApp('steward', { name: 'STEWARD' }).name, 'STEWARD');
+
+  assert.throws(() => store.deleteApp('sbra-collab', { confirm: 'SBRA collab' }), /Type SBRA Collaborative/);
+  assert.deepEqual(store.deleteApp('sbra-collab', { confirm: 'SBRA Collaborative' }), { organizationsDeleted: 1 });
+  const snapshot = store.snapshot();
+  assert.deepEqual(snapshot.apps.map(app => app.id), ['steward', 'wraparound']);
+  assert.deepEqual(snapshot.organizations.map(org => [org.name, Object.keys(org.campaigns)]), [[organization.name, ['steward']]]);
+  assert.deepEqual(snapshot.entries.map(entry => entry.title), ['Steward call']);
+
+  store.deleteApp('wraparound', { confirm: 'Wraparound' });
+  assert.throws(() => store.deleteApp('steward', { confirm: 'STEWARD' }), /at least one app/);
+  store.db.close();
+});
+
 test('moves organizations and entries from before apps into Wraparound', () => {
   const db = new DatabaseSync(':memory:');
   db.exec(`CREATE TABLE organizations (id TEXT PRIMARY KEY, data TEXT NOT NULL);
