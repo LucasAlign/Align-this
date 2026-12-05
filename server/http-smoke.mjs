@@ -15,11 +15,13 @@ try {
     assert.ok(response.ok, await response.clone().text());
     return response.json();
   }
-  const org = await json('/api/organizations', 'POST', { name: 'Smoke Test', type: 'Church', focus: 'Both', scope: 'Local', state: 'NC', status: 'partnering' });
-  const task = await json('/api/organizations/' + org.id + '/tasks', 'POST', { title: 'Call back', priority: 'medium', status: 'open' });
+  const org = await json('/api/organizations', 'POST', { name: 'Smoke Test', type: 'Church', focus: 'Both', scope: 'Local', state: 'NC', app: 'steward', status: 'partnering' });
+  const task = await json('/api/organizations/' + org.id + '/tasks', 'POST', { title: 'Call back', priority: 'medium', status: 'open', app: 'steward' });
   await json('/api/organizations/' + org.id + '/tasks/' + task.id, 'PUT', { status: 'completed' });
   const snapshot = await json('/api');
-  assert.equal(snapshot.organizations[0].history[0].partnering, true);
+  assert.equal(snapshot.organizations[0].campaigns.steward.history[0].partnering, true);
+  await json('/api/organizations/' + org.id + '/campaigns/wraparound', 'PUT', { status: 'potential' });
+  assert.equal((await json('/api')).organizations[0].campaigns.wraparound.status, 'potential');
   assert.equal(snapshot.entries[0].status, 'completed');
   for (const path of ['/', '/app.js', '/map.js', '/style.css', '/us-states.json']) assert.ok((await fetch(base + path)).ok);
   console.log('HTTP workflow and asset smoke checks passed.');
