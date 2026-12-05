@@ -165,16 +165,51 @@ export function openStore(filename) {
   }
 
   function addApp(input) {
-    const name = clean(input.name, 60);
-    if (!name) throw new Error('Enter an app name.');
+    const name = appName(input);
     const existing = apps();
-    if (existing.some(item => normalize(item.name) === normalize(name))) throw new Error('That app already exists.');
     const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'app';
     let id = base;
     for (let n = 2; read('apps', id); n++) id = `${base}-${n}`;
     const item = { id, name, order: Math.max(-1, ...existing.map(entry => entry.order)) + 1 };
     put('apps', item);
     return item;
+  }
+
+  function appName(input, id) {
+    const name = clean(input.name, 60);
+    if (!name) throw new Error('Enter an app name.');
+    if (apps().some(item => item.id !== id && normalize(item.name) === normalize(name))) throw new Error('That app already exists.');
+    return name;
+  }
+
+  function renameApp(id, input) {
+    const item = read('apps', app(id));
+    item.name = appName(input, item.id);
+    put('apps', item);
+    return item;
+  }
+
+  // Deleting an app removes its statuses and entries; organizations that were
+  // only in that app are deleted with their contacts. The caller must repeat
+  // the app's name, since this cannot be undone.
+  function deleteApp(id, input) {
+    const item = read('apps', app(id));
+    if (clean(input?.confirm, 60) !== item.name) throw new Error(`Type ${item.name} to confirm.`);
+    if (apps().length === 1) throw new Error('Keep at least one app.');
+    let organizationsDeleted = 0;
+    db.prepare("DELETE FROM entries WHERE json_extract(data, '$.app')=?").run(item.id);
+    for (const org of list('organizations').filter(entry => entry.campaigns[item.id])) {
+      delete org.campaigns[item.id];
+      if (Object.keys(org.campaigns).length) {
+        put('organizations', org);
+      } else {
+        db.prepare('DELETE FROM entries WHERE org=?').run(org.id);
+        db.prepare('DELETE FROM organizations WHERE id=?').run(org.id);
+        organizationsDeleted++;
+      }
+    }
+    db.prepare('DELETE FROM apps WHERE id=?').run(item.id);
+    return { organizationsDeleted };
   }
 
   function entry(org, section, input, id) {
@@ -208,6 +243,8 @@ export function openStore(filename) {
     campaign: (org, appId, value) => transaction(() => campaign(org, appId, value)),
     removeCampaign: (org, appId) => transaction(() => removeCampaign(org, appId)),
     addApp: input => transaction(() => addApp(input)),
+    renameApp: (id, input) => transaction(() => renameApp(id, input)),
+    deleteApp: (id, input) => transaction(() => deleteApp(id, input)),
     entry,
     deleteEntry: (org, section, id) => db.prepare('DELETE FROM entries WHERE org=? AND section=? AND id=?').run(org, section, id),
     importOrganizations: (rows, appId) => transaction(() => rows.map(row => organization({ ...row, app: appId }))),

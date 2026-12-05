@@ -48,7 +48,10 @@ async function text(request) {
   }
   return Buffer.concat(chunks).toString();
 }
-const body = async request => JSON.parse(await text(request));
+const body = async request => {
+  const raw = await text(request);
+  return raw ? JSON.parse(raw) : null;
+};
 
 const same = (a, b) => timingSafeEqual(digest(a), digest(b));
 const cookies = request => Object.fromEntries((request.headers.cookie || '').split(';').map(part => part.trim().split('=')));
@@ -108,12 +111,14 @@ const server = createServer(async (request, response) => {
     if (request.headers['sec-fetch-site'] === 'cross-site' || !/^application\/json(?:;|$)/i.test(request.headers['content-type'] || '')) {
       return json(415, { error: 'Use a same-origin JSON request.' });
     }
-    const input = method === 'DELETE' ? null : await body(request);
+    const input = (await body(request)) ?? {};
     if (path === '/api/organizations' && method === 'POST') return json(201, store.organization(input));
     if (path === '/api/import' && method === 'POST' && Array.isArray(input?.rows) && input.rows.length <= 1000) return json(201, store.importOrganizations(input.rows, input.app));
     if (path === '/api/apps' && method === 'POST') return json(201, store.addApp(input));
     const [, , resource, id, section, entryId, ...extra] = path.split('/');
     if (extra.length) return json(404, { error: 'Not found.' });
+    if (resource === 'apps' && id && !section && method === 'PUT') return json(200, store.renameApp(id, input));
+    if (resource === 'apps' && id && !section && method === 'DELETE') return json(200, store.deleteApp(id, input));
     if (resource === 'organizations' && id && section === 'campaigns' && entryId) {
       if (method === 'PUT') return json(200, store.campaign(id, entryId, input.status));
       if (method === 'DELETE') return json(200, store.removeCampaign(id, entryId));
