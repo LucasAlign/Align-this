@@ -106,7 +106,7 @@ const server = createServer(async (request, response) => {
       response.writeHead(200, { 'Content-Type': type }).end(data);
       return;
     }
-    if (path === '/api' && method === 'GET') return json(200, { ...store.snapshot(), discoveryEnabled, discoverySource: useSwan ? "swan" : "brave", discoveryHour: hour });
+    if (path === '/api' && method === 'GET') return json(200, { ...store.snapshot(), discoveryEnabled, discoverySource: useSwan ? "swan" : "brave", braveConfigured: Boolean(process.env.BRAVE_SEARCH_API_KEY), discoveryHour: hour });
     if (!['POST', 'PUT', 'DELETE'].includes(method) || !path.startsWith('/api/')) return json(404, { error: 'Not found.' });
     if (request.headers['sec-fetch-site'] === 'cross-site' || !/^application\/json(?:;|$)/i.test(request.headers['content-type'] || '')) {
       return json(415, { error: 'Use a same-origin JSON request.' });
@@ -117,7 +117,7 @@ const server = createServer(async (request, response) => {
     if (path === '/api/apps' && method === 'POST') return json(201, store.addApp(input));
     const [, , resource, id, section, entryId, ...extra] = path.split('/');
     if (extra.length) return json(404, { error: 'Not found.' });
-    if (resource === 'apps' && id && !section && method === 'PUT') return json(200, store.renameApp(id, input));
+    if (resource === 'apps' && id && !section && method === 'PUT') return json(200, store.updateApp(id, input));
     if (resource === 'apps' && id && !section && method === 'DELETE') return json(200, store.deleteApp(id, input));
     if (resource === 'organizations' && id && section === 'campaigns' && entryId) {
       if (method === 'PUT') return json(200, store.campaign(id, entryId, input.status));

@@ -32,6 +32,20 @@ const DEFAULT_APPS = [['steward', 'Steward'], ['wraparound', 'Wraparound'], ['sb
 const LEGACY_APP = 'wraparound';
 const SHARED_SECTIONS = new Set(['contacts']);
 
+// Each app has its own discovery search topics and, optionally, words a result
+// must mention to be kept. Wraparound starts with the original foster care and
+// adoption searches and the Pennsylvania SWAN directory; other apps start empty.
+export const DEFAULT_DISCOVERY = {
+  topics: ['foster care nonprofit church ministry', 'adoption nonprofit family support agency'],
+  keywords: ['foster care', 'foster family', 'foster families', 'adoption', 'adoptive'],
+  swan: true,
+};
+const EMPTY_DISCOVERY = { topics: [], keywords: [], swan: false };
+function discoverySettings(input) {
+  const lines = (value, max, limit) => (Array.isArray(value) ? value : []).map(item => clean(item, limit)).filter(Boolean).slice(0, max);
+  return { topics: lines(input?.topics, 4, 120), keywords: lines(input?.keywords, 20, 60), swan: input?.swan === true };
+}
+
 const normalize = value => value.toLowerCase().replace(/[^a-z0-9]/g, '');
 const domain = url => url ? new URL(url).hostname.replace(/^www\./, '') : '';
 function validDate(value) {
@@ -88,6 +102,10 @@ export function openStore(filename) {
 
   transaction(() => {
     if (!apps().length) DEFAULT_APPS.forEach(([id, name], order) => put('apps', { id, name, order }));
+    for (const item of apps().filter(entry => !entry.discovery)) {
+      put('apps', { ...item, discovery: structuredClone(item.id === LEGACY_APP ? DEFAULT_DISCOVERY : EMPTY_DISCOVERY) });
+    }
+    for (const item of list('candidates').filter(entry => !entry.app)) put('candidates', { ...item, app: LEGACY_APP });
     // Organizations from before apps existed belong to Wraparound.
     for (const org of list('organizations').filter(item => !item.campaigns)) {
       const { status: legacy = 'unreached', history = [], ...rest } = org;
@@ -170,7 +188,7 @@ export function openStore(filename) {
     const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'app';
     let id = base;
     for (let n = 2; read('apps', id); n++) id = `${base}-${n}`;
-    const item = { id, name, order: Math.max(-1, ...existing.map(entry => entry.order)) + 1 };
+    const item = { id, name, order: Math.max(-1, ...existing.map(entry => entry.order)) + 1, discovery: structuredClone(EMPTY_DISCOVERY) };
     put('apps', item);
     return item;
   }
@@ -182,9 +200,10 @@ export function openStore(filename) {
     return name;
   }
 
-  function renameApp(id, input) {
+  function updateApp(id, input) {
     const item = read('apps', app(id));
-    item.name = appName(input, item.id);
+    if (input.name !== undefined) item.name = appName(input, item.id);
+    if (input.discovery !== undefined) item.discovery = discoverySettings(input.discovery);
     put('apps', item);
     return item;
   }
@@ -208,6 +227,7 @@ export function openStore(filename) {
         organizationsDeleted++;
       }
     }
+    db.prepare("DELETE FROM candidates WHERE json_extract(data, '$.app')=?").run(item.id);
     db.prepare('DELETE FROM apps WHERE id=?').run(item.id);
     return { organizationsDeleted };
   }
@@ -237,13 +257,15 @@ export function openStore(filename) {
       organizations: list('organizations'),
       entries: list('entries'),
       candidates: list('candidates').filter(item => item.status === 'pending'),
-      runs: db.prepare('SELECT data FROM discovery_runs ORDER BY day DESC LIMIT 14').all().map(row => JSON.parse(row.data)),
+      runs: db.prepare('SELECT data FROM discovery_runs ORDER BY day DESC LIMIT 100').all().map(row => JSON.parse(row.data))
+        .map(run => ({ ...run, day: run.day.slice(0, 10), app: run.app || LEGACY_APP })),
     }),
     organization: (input, id) => transaction(() => organization(input, id)),
     campaign: (org, appId, value) => transaction(() => campaign(org, appId, value)),
     removeCampaign: (org, appId) => transaction(() => removeCampaign(org, appId)),
     addApp: input => transaction(() => addApp(input)),
-    renameApp: (id, input) => transaction(() => renameApp(id, input)),
+    apps,
+    updateApp: (id, input) => transaction(() => updateApp(id, input)),
     deleteApp: (id, input) => transaction(() => deleteApp(id, input)),
     entry,
     deleteEntry: (org, section, id) => db.prepare('DELETE FROM entries WHERE org=? AND section=? AND id=?').run(org, section, id),
@@ -251,12 +273,15 @@ export function openStore(filename) {
     resolveCandidate: (id, action, input) => transaction(() => {
       const candidate = read('candidates', id);
       if (!candidate || candidate.status !== 'pending') throw new Error('Candidate already reviewed.');
-      if (action === 'approve') organization({ ...input, app: input.app, status: 'unreached', source: candidate.source, discoveredOn: candidate.discoveredOn });
+      if (action === 'approve') organization({ ...input, app: candidate.app, status: 'unreached', source: candidate.source, discoveredOn: candidate.discoveredOn });
       candidate.status = action === 'approve' ? 'approved' : 'dismissed';
       put('candidates', candidate);
     }),
-    saveCandidates: candidates => transaction(() => {
-      const items = [...list('organizations'), ...list('candidates')];
+    // Candidates are kept per app: an organization another app already has can
+    // still be suggested, but not one this app has or was already shown.
+    saveCandidates: (candidates, appId) => transaction(() => {
+      app(appId);
+      const items = [...list('organizations').filter(org => org.campaigns[appId]), ...list('candidates').filter(item => item.app === appId)];
       const keyOf = item => domain(item.website || (item.source?.includes('/swan/organization/') ? '' : item.source));
       const known = new Set(items.map(keyOf).filter(Boolean));
       const sources = new Set(items.map(item => item.source));
@@ -269,16 +294,18 @@ export function openStore(filename) {
         if (key) known.add(key);
         sources.add(item.source);
         names.add(nameKey(item));
-        put('candidates', { ...item, id: randomUUID(), status: 'pending', discoveredOn: today() });
+        put('candidates', { ...item, id: randomUUID(), app: appId, status: 'pending', discoveredOn: today() });
         added++;
       }
       return added;
     }),
-    completedDiscoveryRuns: source => db.prepare(`
+    completedDiscoveryRuns: (source, appId) => db.prepare(`
       SELECT count(*) AS count FROM discovery_runs
       WHERE json_extract(data, '$.status') = 'completed' AND json_extract(data, '$.source') = ?
-    `).get(source).count,
-    claimRun: day => {
+        AND coalesce(json_extract(data, '$.app'), ?) = ?
+    `).get(source, LEGACY_APP, appId).count,
+    // Runs are keyed by "day/app"; rows from before apps are keyed by day alone.
+    claimRun: key => {
       const startedAt = new Date().toISOString();
       const staleBefore = new Date(Date.now() - 20 * 60_000).toISOString();
       return db.prepare(`
@@ -286,8 +313,8 @@ export function openStore(filename) {
         ON CONFLICT(day) DO UPDATE SET data=excluded.data
         WHERE json_extract(discovery_runs.data, '$.status') = 'running'
           AND coalesce(json_extract(discovery_runs.data, '$.startedAt'), '') < ?
-      `).run(day, JSON.stringify({ day, status: 'running', startedAt }), staleBefore).changes > 0;
+      `).run(key, JSON.stringify({ day: key.slice(0, 10), app: key.split('/')[1], status: 'running', startedAt }), staleBefore).changes > 0;
     },
-    finishRun: run => db.prepare('UPDATE discovery_runs SET data=? WHERE day=?').run(JSON.stringify(run), run.day),
+    finishRun: (key, run) => db.prepare('UPDATE discovery_runs SET data=? WHERE day=?').run(JSON.stringify(run), key),
   };
 }

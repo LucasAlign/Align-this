@@ -57,6 +57,8 @@ function derive() {
     ...raw,
     organizations: raw.organizations.filter(org => org.campaigns[appId]).map(org => ({ ...org, ...org.campaigns[appId] })),
     entries: raw.entries.filter(entry => !entry.app || entry.app === appId),
+    candidates: raw.candidates.filter(item => item.app === appId),
+    runs: raw.runs.filter(run => run.app === appId).slice(0, 14),
   };
 }
 const getEntries = section => data.entries.filter(entry => entry.section === section);
@@ -239,9 +241,40 @@ function reportsPage() {
 }
 
 function discoveryPage() {
-  return headline('Organization discovery', data.discoveryEnabled ? `Runs daily at ${String(data.discoveryHour).padStart(2,'0')}:00 Eastern. Review candidates before adding them to ${appLabel()} outreach.` : 'Set DISCOVERY_SOURCE=swan or configure BRAVE_SEARCH_API_KEY on the server to enable daily discovery.') +
+  const settings = raw.apps.find(item => item.id === appId)?.discovery || { topics: [], keywords: [] };
+  const viaSwan = data.discoverySource === 'swan' && settings.swan;
+  const ready = viaSwan || (data.braveConfigured && settings.topics.length);
+  const status = !data.discoveryEnabled
+    ? 'Set DISCOVERY_SOURCE=swan or configure BRAVE_SEARCH_API_KEY on the server to enable daily discovery.'
+    : ready ? `Runs daily at ${String(data.discoveryHour).padStart(2,'0')}:00 Eastern. Review candidates before adding them to ${appLabel()} outreach.`
+    : settings.topics.length ? `${appLabel()} has search topics, but searching needs BRAVE_SEARCH_API_KEY on the server.`
+    : `Discovery isn't set up for ${appLabel()} yet. Add search topics to start finding organizations.`;
+  const summary = [
+    settings.topics.length && `<div><dt>Searches</dt><dd>${settings.topics.map(escape).join(' · ')}</dd></div>`,
+    settings.keywords.length && `<div><dt>Must mention</dt><dd>${settings.keywords.map(escape).join(' · ')}</dd></div>`,
+    viaSwan && '<div><dt>Directory</dt><dd>Pennsylvania SWAN adoption network</dd></div>',
+  ].filter(Boolean).join('');
+  return headline(`${appLabel()} discovery`, status, button('discovery-settings', 'Discovery settings', ready ? '' : 'class="primary"')) +
+    (summary ? `<section class="panel"><h2>What ${appLabel()} looks for</h2><dl>${summary}</dl></section>` : '') +
     `<section class="panel"><h2>Review queue</h2>${data.candidates.length ? `<div class="entries">${data.candidates.map(item => `<article><div><h3>${escape(item.name)}</h3><p>${states[item.state].name} · Found ${item.discoveredOn}</p><p>${escape(item.summary)}</p><a href="${escape(item.source)}" target="_blank" rel="noopener noreferrer">View source</a></div><div class="actions">${button('approve','Review',`data-id="${item.id}" class="primary"`)}${button('dismiss','Dismiss',`data-id="${item.id}"`)}</div></article>`).join('')}</div>` : empty('No candidates waiting for review.')}</section>
     <section class="panel"><h2>Run history</h2>${data.runs.length ? `<ul>${data.runs.map(run => `<li>${run.day} · ${escape(run.status)}${run.area ? ' · ' + escape(run.area) : ''}${run.added !== undefined ? ` · ${run.added} new candidates` : ''}${run.error ? ` · ${escape(run.error)}` : ''}</li>`).join('')}</ul>` : empty('No discovery runs yet.')}</section>`;
+}
+
+function discoverySettings(item, back) {
+  const settings = item.discovery;
+  const lines = (key, label, values, hint) => `<label class="wide">${label}<textarea name="${key}" rows="4">${escape(values.join('\n'))}</textarea><small>${hint}</small></label>`;
+  edit(`${escape(item.name)} discovery`,
+    `<p class="wide">Discovery searches the web once a day, five states at a time, and queues what it finds for you to review in ${escape(item.name)}.</p>` +
+    lines('topics', 'Search topics', settings.topics, 'One per line, up to 4. Each is searched with a state name, e.g. "Ohio church stewardship ministry".') +
+    lines('keywords', 'Keep results that mention', settings.keywords, 'One word or phrase per line, up to 20. Leave blank to keep every result.') +
+    (data.discoverySource === 'swan' ? `<label class="wide inline"><input name="swan" type="checkbox"${settings.swan ? ' checked' : ''}> Also check the Pennsylvania SWAN adoption network directory</label>` : ''),
+    async values => {
+      const split = text => (text || '').split('\n').map(line => line.trim()).filter(Boolean);
+      const discovery = { topics: split(values.topics), keywords: split(values.keywords), swan: data.discoverySource === 'swan' ? values.swan === 'on' : settings.swan };
+      if (discovery.topics.length > 4) throw new Error('Use at most 4 search topics.');
+      await request('/apps/' + item.id, 'PUT', { discovery });
+      return back;
+    }, 'Save');
 }
 
 function render() {
@@ -481,6 +514,7 @@ app.addEventListener('click', async event => {
       case 'task-filter': taskFilter = value; render(); break;
       case 'signup-filter': signupFilter = value; render(); break;
       case 'section': selectedSection = section; render(); break;
+      case 'discovery-settings': discoverySettings(raw.apps.find(item => item.id === appId)); break;
       case 'new-org': editOrg(); break;
       case 'add-to-app':
         await request(`/organizations/${selectedId}/campaigns/${appId}`, 'PUT', { status: 'unreached' });
@@ -557,7 +591,7 @@ function manageApps() {
     <div class="entries">${raw.apps.map(item => {
       const count = raw.organizations.filter(org => org.campaigns[item.id]).length;
       return `<article><div><h3>${escape(item.name)}</h3><p>${count} organization${count === 1 ? '' : 's'}</p></div>
-        <div class="actions">${button('rename-app', 'Rename', `data-value="${escape(item.id)}"`)}${button('delete-app', 'Delete', `data-value="${escape(item.id)}"${raw.apps.length === 1 ? ' disabled title="Keep at least one app"' : ''}`)}</div></article>`;
+        <div class="actions">${button('app-discovery', 'Discovery', `data-value="${escape(item.id)}"`)}${button('rename-app', 'Rename', `data-value="${escape(item.id)}"`)}${button('delete-app', 'Delete', `data-value="${escape(item.id)}"${raw.apps.length === 1 ? ' disabled title="Keep at least one app"' : ''}`)}</div></article>`;
     }).join('')}</div>
     <div class="actions end">${button('add-app', 'Add app', 'class="primary"')}</div>`;
   dialog.setAttribute('aria-label', 'Manage apps');
@@ -588,6 +622,7 @@ dialog.addEventListener('click', event => {
   const item = raw.apps.find(entry => entry.id === control?.dataset.value);
   if (event.target.closest('[data-close]') && !dialog.querySelector('form')) dialog.close();
   if (control?.dataset.action === 'rename-app') renameApp(item);
+  if (control?.dataset.action === 'app-discovery') discoverySettings(item, manageApps);
   if (control?.dataset.action === 'delete-app') deleteApp(item);
   if (control?.dataset.action === 'add-app') document.querySelector('#app-switch [data-action=add-app]').click();
 });
@@ -600,7 +635,7 @@ setInterval(async () => {
   try {
     const next = await request();
     if (location.hash === '#discovery' && !dialog.open &&
-      JSON.stringify([next.candidates, next.runs]) !== JSON.stringify([data.candidates, data.runs])) {
+      JSON.stringify([next.candidates, next.runs]) !== JSON.stringify([raw.candidates, raw.runs])) {
       setData(next);
       render();
     }
