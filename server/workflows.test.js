@@ -18,7 +18,7 @@ test('tracks partner entry, relocation, and exit without double-counting', () =>
   assert.deepEqual(countsAt(inApp(store.snapshot(), 'steward'), today()), { PA: 1 });
   store.organization({ ...partner, state: 'OH' }, partner.id);
   assert.deepEqual(countsAt(inApp(store.snapshot(), 'steward'), today()), { OH: 1 });
-  store.campaign(partner.id, 'steward', 'potential');
+  store.campaign(partner.id, 'steward', { status: 'potential' });
   assert.deepEqual(countsAt(inApp(store.snapshot(), 'steward'), today()), {});
   store.db.close();
 });
@@ -92,8 +92,9 @@ test('moves organizations and entries from before apps into Wraparound', () => {
   db.prepare('INSERT INTO entries VALUES (?, ?, ?, ?)').run('e2', 'o1', 'contacts', JSON.stringify({ id: 'e2', org: 'o1', section: 'contacts', name: 'Pat' }));
   const store = openStore(db);
   const [org] = store.snapshot().organizations;
-  assert.deepEqual(org.campaigns, { wraparound: { status: 'partnering', history: legacy.history } });
+  assert.deepEqual(org.campaigns, { wraparound: { status: 'partnering', history: legacy.history, focus: 'Both' } });
   assert.equal(org.status, undefined);
+  assert.equal(org.focus, undefined);
   assert.deepEqual(Object.fromEntries(store.snapshot().entries.map(entry => [entry.section, entry.app])), { tasks: 'wraparound', contacts: undefined });
   db.close();
 });
@@ -196,5 +197,34 @@ test('runs discovery once a day for each app with its own topics', async () => {
   await runDiscovery(store, { day: '2026-12-08', apiKey: '', useSwan: true, search, swan });
   assert.equal(store.snapshot().candidates.filter(item => item.name.startsWith('SWAN')).length, 1);
   assert.equal(store.completedDiscoveryRuns('swan', 'wraparound'), 1);
+  store.db.close();
+});
+
+test('gives each app its own focus options and values', async () => {
+  const { guessFocus } = await import('./discovery.js');
+  const store = openStore(':memory:');
+  assert.deepEqual(store.apps().map(app => [app.id, app.focuses]), [['steward', []], ['wraparound', ['Foster care', 'Adoption', 'Both']], ['sbra-collab', []]]);
+  // Steward has no options yet, so a focus is ignored rather than rejected.
+  const org = store.organization({ ...organization, app: 'steward', focus: 'Both' });
+  assert.equal(org.campaigns.steward.focus, '');
+  store.updateApp('steward', { focuses: ['Giving', 'Budgeting', 'Giving', ''] });
+  assert.deepEqual(store.apps()[0].focuses, ['Giving', 'Budgeting']);
+  assert.throws(() => store.campaign(org.id, 'steward', { focus: 'Adoption' }), /Choose a focus from Steward's list: Giving, Budgeting/);
+  store.campaign(org.id, 'steward', { focus: 'Budgeting' });
+  store.campaign(org.id, 'wraparound', { focus: 'Adoption' });
+  const { campaigns } = store.snapshot().organizations[0];
+  assert.deepEqual([campaigns.steward.focus, campaigns.steward.status], ['Budgeting', 'unreached']);
+  assert.deepEqual([campaigns.wraparound.focus, campaigns.wraparound.status], ['Adoption', 'unreached']);
+  // Changing status alone keeps the focus.
+  store.campaign(org.id, 'steward', { status: 'potential' });
+  assert.equal(store.snapshot().organizations[0].campaigns.steward.focus, 'Budgeting');
+
+  const wrap = ['Foster care', 'Adoption', 'Both'];
+  assert.equal(guessFocus('Foster families and adoptive parents', wrap), 'Both');
+  assert.equal(guessFocus('Foster care ministry', wrap), 'Foster care');
+  assert.equal(guessFocus('Adoptive family support', wrap), 'Adoption');
+  assert.equal(guessFocus('Food pantry', wrap), 'Both');
+  assert.equal(guessFocus('Church budgeting class', ['Giving', 'Budgeting']), 'Budgeting');
+  assert.equal(guessFocus('Church', []), '');
   store.db.close();
 });

@@ -23,7 +23,7 @@ export function parseCsv(text) {
   if (quoted) throw new Error('A CSV quote is missing its closing quote.');
   if (field || row.length) rows.push([...row, field.replace(/\r$/, '')]);
   const header = rows.shift()?.map(value => value.trim()) || [];
-  if (!['name', 'type', 'focus', 'scope', 'state'].every(key => header.includes(key))) throw new Error('CSV requires name, type, focus, scope, and state columns.');
+  if (!['name', 'type', 'scope', 'state'].every(key => header.includes(key))) throw new Error('CSV requires name, type, scope, and state columns.');
   return rows.filter(values => values.some(Boolean)).map(values => Object.fromEntries(header.filter(key => csvFields.includes(key)).map(key => [key, values[header.indexOf(key)] || ''])));
 }
 

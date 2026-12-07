@@ -27,11 +27,12 @@ Align-this tracks marketing outreach for several apps: Steward, Wraparound, and 
 - Each organization is stored once, with its details and staff contacts shared across apps.
 - Each app has its own status and partner history for the organization, plus its own interactions, tasks, notes, and signups. The map, follow-ups, signups, and reports show the selected app.
 - Adding an organization that already exists in another app adds it to the selected app instead of duplicating it. An organization's profile shows every app it's in. It also lets you add the organization to the selected app or remove it from that app. Removing it from its last app deletes it.
-- Organizations and entries created before apps existed were moved to Wraparound.
+- Each app has its own **focus** options, set with **⋯ → Focus**. Each organization has a separate focus value in each app, shown in that app's directory, filters, and profile. Wraparound starts with Foster care, Adoption, and Both. Other apps start with no options, which hides the field until you add some.
+- Organizations and entries created before apps existed were moved to Wraparound, along with their focus.
 
 ## Outreach
 
-- Use the directory to add organizations, search and filter, or import and export CSVs. CSV import adds organizations to the selected app and accepts up to 1,000 records with columns `name,type,focus,scope,state` plus optional fields such as `city,website,status,summary`. Import is all-or-nothing.
+- Use the directory to add organizations, search and filter, or import and export CSVs. CSV import adds organizations to the selected app and accepts up to 1,000 records with columns `name,type,scope,state` plus optional fields such as `focus,city,website,status,summary` (focus must be one of the selected app's options). Import is all-or-nothing.
 - Use an organization profile to manage contacts, notes, interactions, signups, and assigned tasks. Interaction notes can suggest a follow-up for the user to review.
 - Move an organization to **Partnering** to see it on the map. The map celebrates with fireworks over its state, the next time the map is on screen if you made the change from a profile. Imports that add more than three partners at once are not celebrated, and fireworks are skipped when the system asks for reduced motion. Click a state to filter the directory. Map history uses the last recorded status and state for each day.
 - Use Follow-ups for open and overdue tasks, Signups for intake follow-up, and Reports for state totals and CSV export. Add signups from an organization profile.

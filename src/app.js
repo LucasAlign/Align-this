@@ -1,4 +1,4 @@
-import { states, types, focuses, scopes, today } from './model.js';
+import { states, types, scopes, today } from './model.js';
 import { ENGAGEMENT_STATUS as statuses, ENGAGEMENT_STATUS_ORDER as statusOrder, INTERACTION_TYPE as interactions, TASK_PRIORITY as priorities, TASK_STATUS as taskStatuses } from './engage-labels.js';
 import { suggestFromInteractionNotes } from './engage-suggestions.js';
 import { countsAt, loadMap } from './map.js';
@@ -52,6 +52,9 @@ const lastContact = id => data.entries.filter(entry => entry.org === id && entry
 const orgById = id => data.organizations.find(org => org.id === id);
 const appName = (id = appId) => raw.apps.find(item => item.id === id)?.name || '';
 const appLabel = () => escape(appName());
+const appFocuses = () => raw.apps.find(item => item.id === appId)?.focuses || [];
+// Keep a value that was removed from the app's list selectable until it is changed.
+const focusOptions = current => [['', 'Not set'], ...appFocuses(), ...(current && !appFocuses().includes(current) ? [current] : [])];
 function derive() {
   data = {
     ...raw,
@@ -127,8 +130,8 @@ const alsoIn = org => {
 
 function directoryTable() {
   const rows = filteredOrganizations();
-  return rows.length ? `<div class="table-wrap"><table><thead><tr><th>Organization</th><th>Type</th><th>Focus</th><th>Status</th><th>Last contact</th></tr></thead><tbody>
-    ${rows.map(org => `<tr><td>${orgLink(org)}<small>${escape([org.city, org.state].filter(Boolean).join(', '))} · ${escape(org.scope)}${alsoIn(org)}</small></td><td>${escape(org.type)}</td><td>${escape(org.focus)}</td><td>${badge(statuses[org.status])}</td><td>${lastContact(org.id) || 'Never'}</td></tr>`).join('')}</tbody></table></div>` : empty(data.organizations.length ? 'No organizations match these filters.' : `Add an organization you're marketing ${appLabel()} to, import a CSV, or review candidates from Discovery.`);
+  return rows.length ? `<div class="table-wrap"><table><thead><tr><th>Organization</th><th>Type</th>${appFocuses().length ? '<th>Focus</th>' : ''}<th>Status</th><th>Last contact</th></tr></thead><tbody>
+    ${rows.map(org => `<tr><td>${orgLink(org)}<small>${escape([org.city, org.state].filter(Boolean).join(', '))} · ${escape(org.scope)}${alsoIn(org)}</small></td><td>${escape(org.type)}</td>${appFocuses().length ? `<td>${escape(org.focus)}</td>` : ''}<td>${badge(statuses[org.status])}</td><td>${lastContact(org.id) || 'Never'}</td></tr>`).join('')}</tbody></table></div>` : empty(data.organizations.length ? 'No organizations match these filters.' : `Add an organization you're marketing ${appLabel()} to, import a CSV, or review candidates from Discovery.`);
 }
 
 function directory() {
@@ -140,13 +143,14 @@ function directory() {
     <section class="panel directory"><div class="panel-head"><h2>Organizations</h2><div class="actions">${button('import', 'Import CSV')} ${button('export', 'Export CSV')}</div></div>
     <div class="filters">
       <label>Search<input data-filter="q" type="search" placeholder="Name, city, or program" value="${escape(filter.q)}"></label>
-      ${[['state','State',stateOptions], ['type','Type',types], ['focus','Focus',focuses], ['status','Status',statusOptions], ['sort','Sort by',[['name','Name'],['contact','Last contact']]]].map(([key, label, items]) => `<label>${label}<select data-filter="${key}">${options(key === 'sort' ? items : [['','All'], ...items], filter[key])}</select></label>`).join('')}
+      ${[['state','State',stateOptions], ['type','Type',types], ...(appFocuses().length ? [['focus','Focus',appFocuses()]] : []), ['status','Status',statusOptions], ['sort','Sort by',[['name','Name'],['contact','Last contact']]]].map(([key, label, items]) => `<label>${label}<select data-filter="${key}">${options(key === 'sort' ? items : [['','All'], ...items], filter[key])}</select></label>`).join('')}
     </div><div id="directory-table">${directoryTable()}</div></section>`;
 }
 
-function organizationFields(org = {}, includeStatus = true) {
+function organizationFields(org = {}, { status: includeStatus = false, focus: includeFocus = false } = {}) {
   return textField('name', 'Organization name', org.name, 'text', true) + selectField('type', 'Type', types, org.type) +
-    selectField('focus', 'Program focus', focuses, org.focus) + selectField('scope', 'Scope', scopes, org.scope) +
+    (includeFocus && appFocuses().length ? selectField('focus', `Focus in ${appLabel()}`, focusOptions(org.focus), org.focus || '') : '') +
+    selectField('scope', 'Scope', scopes, org.scope) +
     selectField('state', 'State', [['','Choose state'], ...stateOptions], org.state) + textField('city', 'City', org.city) +
     textField('address', 'Street address', org.address) + textField('website', 'Website', org.website, 'url') +
     textField('email', 'Email', org.email, 'email') + textField('phone', 'Phone', org.phone, 'tel') +
@@ -199,10 +203,10 @@ function profile(org) {
   const chips = raw.apps.filter(item => org.campaigns[item.id]).map(item => button('switch-app',
     `${escape(item.name)} · ${escape(statuses[org.campaigns[item.id].status].label)}`, `data-value="${escape(item.id)}" aria-pressed="${item.id === appId}"`)).join('');
   const details = [['Address', [org.address, org.city, org.state].filter(Boolean).join(', ')], ['Website', org.website], ['Email', org.email], ['Phone', org.phone], ['Last contact', lastContact(org.id) || 'Never'], ['Discovered', org.discoveredOn], ['Source', org.source]];
-  return `<a class="back" href="#directory">← Directory</a>` + headline(escape(org.name), escape([org.type, org.focus, org.scope, states[org.state].name].join(' · ')),
+  return `<a class="back" href="#directory">← Directory</a>` + headline(escape(org.name), escape([org.type, org.focus, org.scope, states[org.state].name].filter(Boolean).join(' · ')),
     button('edit-org', 'Edit profile') + (inApp ? button('log', 'Log interaction', 'class="primary"') : '')) +
     `<div class="app-chips" aria-label="Apps marketed to this organization">${chips}</div>
-    ${inApp ? `<div class="profile-status"><label>Status in ${appLabel()}<select id="org-status">${options(statusOptions, org.status)}</select></label>${button('remove-from-app', `Remove from ${appLabel()}`)}</div>`
+    ${inApp ? `<div class="profile-status"><label>Status in ${appLabel()}<select id="org-status">${options(statusOptions, org.status)}</select></label>${appFocuses().length ? `<label>Focus in ${appLabel()}<select id="org-focus">${options(focusOptions(org.focus), org.focus || '')}</select></label>` : ''}${button('remove-from-app', `Remove from ${appLabel()}`)}</div>`
       : `<section class="panel not-in-app"><p>You aren't marketing ${appLabel()} to ${escape(org.name)} yet.</p>${button('add-to-app', `Add to ${appLabel()}`, 'class="primary"')}</section>`}
     <div class="tabs" aria-label="Profile sections">${['Overview', ...tabs].map(label => button('section', label, `data-section="${label}" aria-pressed="${selectedSection === label}"`)).join('')}</div>
     <section class="panel"><div class="panel-head"><h2>${selectedSection}</h2>${section ? button('new-entry', 'Add ' + sectionLabels[section], `data-section="${section}" class="primary"`) : ''}</div>
@@ -363,6 +367,7 @@ function switchApp(id) {
   clearInterval(playback);
   playback = null;
   dateIndex = null;
+  filter.focus = '';
   derive();
   renderSwitcher();
   render();
@@ -403,7 +408,7 @@ function edit(title, fields, save, label = 'Save') {
 }
 
 function editOrg(org) {
-  edit(org ? 'Edit organization' : `Add organization to ${appLabel()}`, organizationFields(org, !org), async values => {
+  edit(org ? 'Edit organization' : `Add organization to ${appLabel()}`, organizationFields(org, org ? {} : { status: true, focus: true }), async values => {
     await request(org ? '/organizations/' + org.id : '/organizations', org ? 'PUT' : 'POST', { ...values, app: appId });
   });
 }
@@ -461,13 +466,14 @@ app.addEventListener('change', async event => {
       setDirectoryFilter(input.dataset.filter, input.value);
       if (input.dataset.filter === 'state') refreshMap();
     }
-    if (input.id === 'org-status') {
+    if (input.id === 'org-status' || input.id === 'org-focus') {
       const org = orgById(selectedId);
-      await request(`/organizations/${org.id}/campaigns/${appId}`, 'PUT', { status: input.value });
+      await request(`/organizations/${org.id}/campaigns/${appId}`, 'PUT', { [input.id === 'org-status' ? 'status' : 'focus']: input.value });
       await refresh();
     }
   } catch (error) {
     if (input.id === 'org-status') input.value = orgById(selectedId)?.status;
+    if (input.id === 'org-focus') input.value = orgById(selectedId)?.focus || '';
     reportError(error.message);
   }
 });
@@ -545,7 +551,7 @@ app.addEventListener('click', async event => {
       case 'export-report': downloadCsv(`${appId}-outreach-by-state.csv`, ['state','organizations','partners','interactions','openTasks'], reportRows()); break;
       case 'export-signups': downloadCsv(`${appId}-signups.csv`, ['organization','name','email','interest','status'], getEntries('signups').map(item => ({ ...item, organization: orgById(item.org).name }))); break;
       case 'import':
-        edit('Import organizations', `<p class="wide">Organizations are added to ${appLabel()}. Use a CSV with columns name, type, focus, scope, and state. Use two-letter state codes and the same type, focus, and scope values as the organization form.</p><label class="wide">CSV file<input name="file" type="file" accept=".csv,text/csv" required></label>`, async ({ file }) => {
+        edit('Import organizations', `<p class="wide">Organizations are added to ${appLabel()}. Use a CSV with columns name, type, scope, and state, plus an optional focus column${appFocuses().length ? ` using ${escape(appFocuses().join(', '))}` : ''}. Use two-letter state codes and the same type and scope values as the organization form.</p><label class="wide">CSV file<input name="file" type="file" accept=".csv,text/csv" required></label>`, async ({ file }) => {
           if (file.size > 1_000_000) throw new Error('Choose a file smaller than 1 MB.');
           const rows = parseCsv(await file.text());
           if (!rows.length) throw new Error('The file contains no organizations.');
@@ -554,7 +560,7 @@ app.addEventListener('click', async event => {
         break;
       case 'approve': {
         const candidate = data.candidates.find(item => item.id === id);
-        edit('Review discovered organization', organizationFields(candidate, false), async values => {
+        edit('Review discovered organization', organizationFields(candidate, { focus: true }), async values => {
           await request('/candidates/' + id, 'POST', { ...values, action: 'approve', app: appId });
         }, `Add to ${appLabel()} as unreached`);
         break;
@@ -591,11 +597,23 @@ function manageApps() {
     <div class="entries">${raw.apps.map(item => {
       const count = raw.organizations.filter(org => org.campaigns[item.id]).length;
       return `<article><div><h3>${escape(item.name)}</h3><p>${count} organization${count === 1 ? '' : 's'}</p></div>
-        <div class="actions">${button('app-discovery', 'Discovery', `data-value="${escape(item.id)}"`)}${button('rename-app', 'Rename', `data-value="${escape(item.id)}"`)}${button('delete-app', 'Delete', `data-value="${escape(item.id)}"${raw.apps.length === 1 ? ' disabled title="Keep at least one app"' : ''}`)}</div></article>`;
+        <div class="actions">${button('app-focus', 'Focus', `data-value="${escape(item.id)}"`)}${button('app-discovery', 'Discovery', `data-value="${escape(item.id)}"`)}${button('rename-app', 'Rename', `data-value="${escape(item.id)}"`)}${button('delete-app', 'Delete', `data-value="${escape(item.id)}"${raw.apps.length === 1 ? ' disabled title="Keep at least one app"' : ''}`)}</div></article>`;
     }).join('')}</div>
     <div class="actions end">${button('add-app', 'Add app', 'class="primary"')}</div>`;
   dialog.setAttribute('aria-label', 'Manage apps');
   dialog.showModal();
+}
+
+function focusSettings(item) {
+  edit(`${escape(item.name)} focus options`,
+    `<p class="wide">Focus describes what an organization is interested in for ${escape(item.name)}, such as a program or service. Leave the list empty if ${escape(item.name)} doesn't need it; the field is then hidden.</p>
+    <label class="wide">Options<textarea name="focuses" rows="5">${escape(item.focuses.join('\n'))}</textarea><small>One per line, up to 12. Name one "Both" or "All" to use it when several apply. Removing an option keeps it on organizations that already use it until you change them.</small></label>`,
+    async values => {
+      const focuses = values.focuses.split('\n').map(line => line.trim()).filter(Boolean);
+      if (focuses.length > 12) throw new Error('Use at most 12 focus options.');
+      await request('/apps/' + item.id, 'PUT', { focuses });
+      return manageApps;
+    }, 'Save');
 }
 
 function renameApp(item) {
@@ -623,6 +641,7 @@ dialog.addEventListener('click', event => {
   if (event.target.closest('[data-close]') && !dialog.querySelector('form')) dialog.close();
   if (control?.dataset.action === 'rename-app') renameApp(item);
   if (control?.dataset.action === 'app-discovery') discoverySettings(item, manageApps);
+  if (control?.dataset.action === 'app-focus') focusSettings(item);
   if (control?.dataset.action === 'delete-app') deleteApp(item);
   if (control?.dataset.action === 'add-app') document.querySelector('#app-switch [data-action=add-app]').click();
 });

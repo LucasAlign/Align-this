@@ -1,12 +1,23 @@
 import { countyForRun, discoverSwan } from './swan-discovery.js';
 import { states, today } from '../src/model.js';
-import { website, clean, DEFAULT_DISCOVERY } from './store.js';
+import { website, clean, DEFAULT_DISCOVERY, DEFAULT_FOCUSES } from './store.js';
 
 const blocked = /(^|\.)(facebook|instagram|linkedin|yelp|youtube|reddit|wikipedia)\.com$|\.gov$/i;
 const regions = Object.entries(states).filter(([code]) => code !== 'DC');
 const dayNumber = day => Math.floor(Date.parse(day) / 86_400_000);
 
-export async function discover({ day, apiKey, topics = DEFAULT_DISCOVERY.topics, keywords = DEFAULT_DISCOVERY.keywords, fetcher = fetch, pause = () => new Promise(resolve => setTimeout(resolve, 1100)) }) {
+// Guesses an app's focus option from search text: the option whose first word
+// starts the same way (so "Adoption" matches "adoptive"), "Both"/"All" when
+// several match or none do, and blank when the app has no options.
+export function guessFocus(text, focuses) {
+  const lower = text.toLowerCase();
+  const catchAll = focuses.find(option => /^(both|all)$/i.test(option));
+  const hits = focuses.filter(option => option !== catchAll && lower.includes(option.toLowerCase().split(/\s+/)[0].slice(0, 5)));
+  if (hits.length === 1) return hits[0];
+  return catchAll || hits[0] || '';
+}
+
+export async function discover({ day, apiKey, topics = DEFAULT_DISCOVERY.topics, keywords = DEFAULT_DISCOVERY.keywords, focuses = DEFAULT_FOCUSES, fetcher = fetch, pause = () => new Promise(resolve => setTimeout(resolve, 1100)) }) {
   const wanted = keywords.map(word => word.toLowerCase());
   const relevant = text => !wanted.length || wanted.some(word => text.toLowerCase().includes(word));
   const batchSize = 5;
@@ -31,7 +42,7 @@ export async function discover({ day, apiKey, topics = DEFAULT_DISCOVERY.topics,
         results.set(host, {
           name, source, website: new URL(source).origin, state: code, summary,
           type: /church|ministr(y|ies)/i.test(name) ? 'Church' : /agency/i.test(name) ? 'Agency' : 'Nonprofit',
-          focus: /foster/i.test(`${name} ${summary}`) ? (/adopt/i.test(`${name} ${summary}`) ? 'Both' : 'Foster care') : /adopt/i.test(`${name} ${summary}`) ? 'Adoption' : 'Both',
+          focus: guessFocus(`${name} ${summary}`, focuses),
           scope: 'Local',
         });
       }
@@ -53,7 +64,7 @@ export async function runDiscovery(store, { day, apiKey, useSwan, search = disco
     if (!store.claimRun(key)) continue;
     try {
       const county = viaSwan ? countyForRun(store.completedDiscoveryRuns('swan', app.id)) : null;
-      const candidates = county ? await swan(county) : await search({ day, apiKey, topics: settings.topics, keywords: settings.keywords });
+      const candidates = county ? await swan(county) : await search({ day, apiKey, topics: settings.topics, keywords: settings.keywords, focuses: app.focuses });
       const added = store.saveCandidates(candidates, app.id);
       store.finishRun(key, { day, app: app.id, status: 'completed', added, source: county ? 'swan' : 'brave', area: county ? county.name + ' County, PA' : 'United States' });
     } catch (error) {

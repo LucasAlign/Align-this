@@ -120,7 +120,7 @@ const server = createServer(async (request, response) => {
     if (resource === 'apps' && id && !section && method === 'PUT') return json(200, store.updateApp(id, input));
     if (resource === 'apps' && id && !section && method === 'DELETE') return json(200, store.deleteApp(id, input));
     if (resource === 'organizations' && id && section === 'campaigns' && entryId) {
-      if (method === 'PUT') return json(200, store.campaign(id, entryId, input.status));
+      if (method === 'PUT') return json(200, store.campaign(id, entryId, input));
       if (method === 'DELETE') return json(200, store.removeCampaign(id, entryId));
     }
     if (resource === 'organizations' && id) {

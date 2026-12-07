@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
-import { states, types, focuses, scopes, today } from '../src/model.js';
+import { states, types, scopes, today } from '../src/model.js';
 import { ENGAGEMENT_STATUS_ORDER, INTERACTION_TYPE, TASK_PRIORITY, TASK_STATUS } from '../src/engage-labels.js';
 
 const fields = {
@@ -41,6 +41,10 @@ export const DEFAULT_DISCOVERY = {
   swan: true,
 };
 const EMPTY_DISCOVERY = { topics: [], keywords: [], swan: false };
+// Each app lists its own focus options. Wraparound keeps the original ones;
+// an app with no options doesn't use the field.
+export const DEFAULT_FOCUSES = ['Foster care', 'Adoption', 'Both'];
+const focusList = value => [...new Set((Array.isArray(value) ? value : []).map(item => clean(item, 60)).filter(Boolean))].slice(0, 12);
 function discoverySettings(input) {
   const lines = (value, max, limit) => (Array.isArray(value) ? value : []).map(item => clean(item, limit)).filter(Boolean).slice(0, max);
   return { topics: lines(input?.topics, 4, 120), keywords: lines(input?.keywords, 20, 60), swan: input?.swan === true };
@@ -97,7 +101,14 @@ export function openStore(filename) {
   const mark = (org, appId, value) => {
     const campaign = org.campaigns[appId];
     if (campaign?.status === value) return;
-    org.campaigns[appId] = { status: value, history: [...campaign?.history || [], { date: today(), state: org.state, partnering: value === 'partnering' }] };
+    org.campaigns[appId] = { ...campaign, status: value, history: [...campaign?.history || [], { date: today(), state: org.state, partnering: value === 'partnering' }] };
+  };
+  const focus = (appId, value) => {
+    const options = read('apps', appId).focuses;
+    const result = clean(value, 60);
+    if (!result || !options.length) return '';
+    if (!options.includes(result)) throw new Error(`Choose a focus from ${read('apps', appId).name}'s list: ${options.join(', ')}.`);
+    return result;
   };
 
   transaction(() => {
@@ -105,6 +116,7 @@ export function openStore(filename) {
     for (const item of apps().filter(entry => !entry.discovery)) {
       put('apps', { ...item, discovery: structuredClone(item.id === LEGACY_APP ? DEFAULT_DISCOVERY : EMPTY_DISCOVERY) });
     }
+    for (const item of apps().filter(entry => !entry.focuses)) put('apps', { ...item, focuses: item.id === LEGACY_APP ? [...DEFAULT_FOCUSES] : [] });
     for (const item of list('candidates').filter(entry => !entry.app)) put('candidates', { ...item, app: LEGACY_APP });
     // Organizations from before apps existed belong to Wraparound.
     for (const org of list('organizations').filter(item => !item.campaigns)) {
@@ -117,6 +129,16 @@ export function openStore(filename) {
         db.prepare('UPDATE entries SET data=? WHERE id=?').run(JSON.stringify({ ...item, app: LEGACY_APP }), item.id);
       }
     }
+    // Focus used to be one value per organization; it moves to each app whose
+    // options include it.
+    const options = Object.fromEntries(apps().map(item => [item.id, item.focuses]));
+    for (const org of list('organizations').filter(item => Object.hasOwn(item, 'focus'))) {
+      const { focus: legacy, ...rest } = org;
+      for (const [appId, entry] of Object.entries(rest.campaigns)) {
+        if (options[appId]?.includes(legacy) && !entry.focus) entry.focus = legacy;
+      }
+      put('organizations', rest);
+    }
   });
 
   // Creating an organization adds it to input.app. If it already exists
@@ -127,9 +149,10 @@ export function openStore(filename) {
     const name = clean(input.name, 200);
     const state = clean(input.state, 2).toUpperCase();
     if (!name || !Object.hasOwn(states, state) || !types.includes(input.type) ||
-      !focuses.includes(input.focus) || !scopes.includes(input.scope)) throw new Error('Enter a name, U.S. state, type, focus, and scope.');
+      !scopes.includes(input.scope)) throw new Error('Enter a name, U.S. state, type, and scope.');
     const appId = id ? null : app(input.app);
     const initial = id ? null : status(input.status);
+    const initialFocus = id ? '' : focus(appId, input.focus);
     const site = website(input.website);
     if (input.website && !site) throw new Error('Enter a valid HTTP or HTTPS website.');
     const duplicate = list('organizations').find(item => item.id !== id &&
@@ -137,6 +160,7 @@ export function openStore(filename) {
       (!item.city || !input.city || normalize(item.city) === normalize(input.city)));
     if (duplicate && appId && !duplicate.campaigns[appId]) {
       mark(duplicate, appId, initial);
+      duplicate.campaigns[appId].focus = initialFocus;
       put('organizations', duplicate);
       return duplicate;
     }
@@ -144,13 +168,16 @@ export function openStore(filename) {
     const campaigns = structuredClone(previous?.campaigns || {});
     const item = {
       id: id || randomUUID(), name, state, campaigns,
-      type: input.type, focus: input.focus, scope: input.scope, website: site,
+      type: input.type, scope: input.scope, website: site,
       city: clean(input.city, 120), address: clean(input.address, 300),
       email: clean(input.email, 250), phone: clean(input.phone, 60),
       summary: clean(input.summary), source: previous?.source || website(input.source),
       discoveredOn: previous?.discoveredOn || (validDate(clean(input.discoveredOn)) ? input.discoveredOn : ''),
     };
-    if (appId) mark(item, appId, initial);
+    if (appId) {
+      mark(item, appId, initial);
+      item.campaigns[appId].focus = initialFocus;
+    }
     // A move is recorded in every app's history so each map follows it.
     if (previous && previous.state !== state) {
       for (const campaign of Object.values(campaigns)) campaign.history.push({ date: today(), state, partnering: campaign.status === 'partnering' });
@@ -159,10 +186,15 @@ export function openStore(filename) {
     return item;
   }
 
-  function campaign(orgId, appId, value) {
+  // Sets an organization's status and/or focus in an app, adding it to the app
+  // if needed.
+  function campaign(orgId, appId, input) {
     const org = read('organizations', orgId);
     if (!org) throw new Error('Organization not found.');
-    mark(org, app(appId), status(value));
+    const id = app(appId);
+    mark(org, id, status(input.status ?? org.campaigns[id]?.status));
+    if (input.focus !== undefined) org.campaigns[id].focus = focus(id, input.focus);
+    else org.campaigns[id].focus ??= '';
     put('organizations', org);
     return org;
   }
@@ -188,7 +220,7 @@ export function openStore(filename) {
     const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'app';
     let id = base;
     for (let n = 2; read('apps', id); n++) id = `${base}-${n}`;
-    const item = { id, name, order: Math.max(-1, ...existing.map(entry => entry.order)) + 1, discovery: structuredClone(EMPTY_DISCOVERY) };
+    const item = { id, name, order: Math.max(-1, ...existing.map(entry => entry.order)) + 1, discovery: structuredClone(EMPTY_DISCOVERY), focuses: [] };
     put('apps', item);
     return item;
   }
@@ -204,6 +236,7 @@ export function openStore(filename) {
     const item = read('apps', app(id));
     if (input.name !== undefined) item.name = appName(input, item.id);
     if (input.discovery !== undefined) item.discovery = discoverySettings(input.discovery);
+    if (input.focuses !== undefined) item.focuses = focusList(input.focuses);
     put('apps', item);
     return item;
   }
