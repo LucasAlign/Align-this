@@ -38,9 +38,13 @@ Align-this tracks marketing outreach for several apps: Steward, Wraparound, and 
 
 ## Discovery
 
-Copy `.env.example` to `.env` and set `BRAVE_SEARCH_API_KEY` to enable discovery. Keep the server running with a persistent database volume. Discovery runs once per Eastern calendar day after 6 a.m. by default, using `DISCOVERY_HOUR` for overrides. Each run searches for both foster care and adoption in five states, rotating through all 50 states over ten days. The run log shows completion or failure. A run interrupted by a server restart can be reclaimed after 20 minutes.
+Discovery finds organizations for each app separately. Open **Discovery** with an app selected, or use **Discovery** in Manage apps, to set that app's search topics (up to 4) and the words a result must mention (leave blank to keep every result). Wraparound starts with the original foster care and adoption searches. Other apps start empty and are skipped until they have topics.
 
-The search makes ten Brave Search API requests per run. Results are deduplicated by website domain and saved with source links and discovery dates. Review the suggested name, location, type, and focus before approval. Approval adds the organization as **Unreached**.
+Copy `.env.example` to `.env` and set `BRAVE_SEARCH_API_KEY` to enable web search. Keep the server running with a persistent database volume. Discovery runs once per Eastern calendar day per app, after 6 a.m. by default. Use `DISCOVERY_HOUR` to change the hour. Each run searches every topic in five states, rotating through all 50 states over ten days, so each app uses one Brave Search API request per topic per state. The run history for each app shows completion or failure. A run interrupted by a server restart can be reclaimed after 20 minutes.
+
+With `DISCOVERY_SOURCE=swan`, apps that have the Pennsylvania SWAN directory turned on (Wraparound by default) read that directory, one county per run, instead of searching the web.
+
+Results are deduplicated by website domain within each app and saved with source links and discovery dates. An organization another app already has can still be suggested. Review the suggested name, location, type, and focus before approval. Approval adds the organization to that app as **Unreached**, reusing the existing record if another app already has it.
 
 ## Shared deployment
 

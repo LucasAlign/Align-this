@@ -66,9 +66,9 @@ test('renames and deletes apps, keeping organizations other apps still use', () 
   store.entry(shared.id, 'tasks', { title: 'SBRA call', priority: 'low', status: 'open', app: 'sbra-collab' });
   store.entry(shared.id, 'tasks', { title: 'Steward call', priority: 'low', status: 'open', app: 'steward' });
 
-  assert.equal(store.renameApp('sbra-collab', { name: 'SBRA Collaborative' }).name, 'SBRA Collaborative');
-  assert.throws(() => store.renameApp('steward', { name: 'wraparound' }), /already exists/);
-  assert.equal(store.renameApp('steward', { name: 'STEWARD' }).name, 'STEWARD');
+  assert.equal(store.updateApp('sbra-collab', { name: 'SBRA Collaborative' }).name, 'SBRA Collaborative');
+  assert.throws(() => store.updateApp('steward', { name: 'wraparound' }), /already exists/);
+  assert.equal(store.updateApp('steward', { name: 'STEWARD' }).name, 'STEWARD');
 
   assert.throws(() => store.deleteApp('sbra-collab', { confirm: 'SBRA collab' }), /Type SBRA Collaborative/);
   assert.deepEqual(store.deleteApp('sbra-collab', { confirm: 'SBRA Collaborative' }), { organizationsDeleted: 1 });
@@ -118,16 +118,21 @@ test('rejects duplicate imports atomically and preserves profile workflows', () 
 test('deduplicates discovery runs and approved candidates while preserving provenance', () => {
   const store = openStore(':memory:');
   const day = today();
-  assert.equal(store.claimRun(day), true);
-  assert.equal(store.claimRun(day), false);
+  assert.equal(store.claimRun(day + '/sbra-collab'), true);
+  assert.equal(store.claimRun(day + '/sbra-collab'), false);
+  assert.equal(store.claimRun(day + '/steward'), true);
   const first = { ...organization, source: 'https://example.org/program', website: 'https://example.org/' };
-  assert.equal(store.saveCandidates([first, { ...first, source: 'https://www.example.org/contact' }]), 1);
+  assert.equal(store.saveCandidates([first, { ...first, source: 'https://www.example.org/contact' }], 'sbra-collab'), 1);
   const candidate = store.snapshot().candidates[0];
-  store.resolveCandidate(candidate.id, 'approve', { ...candidate, app: 'sbra-collab' });
+  assert.equal(candidate.app, 'sbra-collab');
+  store.resolveCandidate(candidate.id, 'approve', candidate);
   assert.equal(store.snapshot().organizations[0].source, first.source);
   assert.equal(store.snapshot().organizations[0].campaigns['sbra-collab'].status, 'unreached');
   assert.equal(store.snapshot().candidates.length, 0);
-  assert.equal(store.saveCandidates([first]), 0);
+  assert.equal(store.saveCandidates([first], 'sbra-collab'), 0);
+  // Another app can still be offered an organization SBRA collab already has.
+  assert.equal(store.saveCandidates([first], 'steward'), 1);
+  assert.equal(store.snapshot().candidates[0].app, 'steward');
   store.db.close();
 });
 
@@ -166,4 +171,30 @@ test('daily discovery rotates states and keeps source evidence', async () => {
   assert.equal(first[0].focus, 'Both');
   assert.equal(first[0].source, 'https://fosterministry.example/foster');
   assert.notEqual(first[0].state, second[0].state);
+});
+
+test('runs discovery once a day for each app with its own topics', async () => {
+  const { runDiscovery } = await import('./discovery.js');
+  const store = openStore(':memory:');
+  store.updateApp('steward', { discovery: { topics: ['church stewardship ministry'], keywords: ['steward'] } });
+  const searches = [];
+  const search = async ({ topics, keywords }) => {
+    searches.push(topics);
+    return keywords.includes('steward')
+      ? [{ ...organization, name: 'Stewardship Church', source: 'https://steward.example/' }]
+      : [{ ...organization, name: 'Foster Ministry', source: 'https://foster.example/' }];
+  };
+  const swan = async county => [{ ...organization, name: `SWAN ${county.name}`, source: 'https://swan.example/' + county.name }];
+  await runDiscovery(store, { day: '2026-12-07', apiKey: 'key', useSwan: false, search, swan });
+  await runDiscovery(store, { day: '2026-12-07', apiKey: 'key', useSwan: false, search, swan });
+  // Wraparound uses its default topics, Steward its own, and SBRA collab has none yet.
+  assert.deepEqual(searches, [['church stewardship ministry'], ['foster care nonprofit church ministry', 'adoption nonprofit family support agency']]);
+  const { candidates, runs } = store.snapshot();
+  assert.deepEqual(candidates.map(item => [item.app, item.name]).sort(), [['steward', 'Stewardship Church'], ['wraparound', 'Foster Ministry']]);
+  assert.deepEqual(runs.map(run => [run.app, run.status, run.added]).sort(), [['steward', 'completed', 1], ['wraparound', 'completed', 1]]);
+  // With DISCOVERY_SOURCE=swan, Wraparound reads SWAN and needs no API key.
+  await runDiscovery(store, { day: '2026-12-08', apiKey: '', useSwan: true, search, swan });
+  assert.equal(store.snapshot().candidates.filter(item => item.name.startsWith('SWAN')).length, 1);
+  assert.equal(store.completedDiscoveryRuns('swan', 'wraparound'), 1);
+  store.db.close();
 });
