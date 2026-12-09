@@ -330,3 +330,25 @@ test('team invites set passwords once, expire, and reset sessions', async () => 
   assert.deepEqual(accounts.list().map(item => item.name), ['Austin']);
   assert.ok(!JSON.stringify(accounts.list()).includes('Hash'));
 });
+
+test('PostgreSQL mirror records changed rows and writes them in order', async () => {
+  const { openMirror } = await import('./postgres.js');
+  const queries = [];
+  const fake = sql => {
+    queries.push(sql);
+    return { rows: /count\(\*\)/.test(sql) ? [{ n: 0 }] : [] };
+  };
+  const pool = { query: async sql => fake(sql), connect: async () => ({ query: async (sql, params) => { fake(sql); queries.push(params); return { rows: [] }; }, release() {} }) };
+  const mirror = await openMirror({ pool, log: () => {} });
+  const store = openStore(mirror.db);
+  await mirror.flush();
+  assert.equal(mirror.pending(), 0);
+  assert.ok(queries.some(sql => typeof sql === 'string' && /^INSERT INTO "apps"/.test(sql)), 'Default apps are uploaded.');
+  queries.length = 0;
+  const org = store.organization({ name: 'Mirror Church', type: 'Church', scope: 'Local', state: 'PA', app: 'steward' });
+  store.removeCampaign(org.id, 'steward');
+  assert.equal(mirror.pending(), 1, 'Several changes to one row are sent once.');
+  await mirror.flush();
+  assert.deepEqual(queries.filter(sql => typeof sql === 'string').map(sql => sql.split(' ').slice(0, 3).join(' ')), ['BEGIN', 'DELETE FROM "organizations"', 'COMMIT']);
+  mirror.close();
+});

@@ -69,9 +69,19 @@ Results are deduplicated by website domain within each app and saved with source
 - Invite links use the address you're browsing from. Set `ALIGN_PUBLIC_URL` (for example `https://align.example.com`) to use a fixed address instead.
 - Ten failed sign-ins for one email or from one address in 15 minutes blocks further tries for a while.
 
+## Storage
+
+Without `DATABASE_URL`, the workspace is a SQLite file (`data/align.sqlite`, or `ALIGN_DATABASE`). With `DATABASE_URL`, it lives in PostgreSQL:
+
+- At startup the server loads every row from PostgreSQL. If PostgreSQL is empty and the SQLite file exists, the file is copied in once; the file is not used after that.
+- The server works on an in-memory copy and saves each request's changes to PostgreSQL before answering it. Background work, such as discovery, is saved within a few seconds. If PostgreSQL can't be reached, changes are queued and retried, and the console says so.
+- Run **one** server per database. A second server would not see the first one's changes until it restarts.
+
 ## Shared deployment
 
-For access beyond the local machine, configure `ALIGN_USER` and `ALIGN_PASSWORD` (browsers get a sign-in page; scripts can use HTTP Basic auth), set `HOST` as required, and put the service behind an HTTPS reverse proxy. Set `ALIGN_DATABASE` to a file on a persistent volume. The owner signs in with these; everyone else signs in with their own invited account (see Team).
+Configure `ALIGN_USER` and `ALIGN_PASSWORD` (browsers get a sign-in page; scripts can use HTTP Basic auth). The owner signs in with these; everyone else signs in with their own invited account (see Team). Use PostgreSQL (`DATABASE_URL`) or put `ALIGN_DATABASE` on a persistent volume, set `HOST` as required, and serve it over HTTPS.
+
+On Replit: add a PostgreSQL database from the **Database** tool, then publish with **Reserved VM** (one always-on copy). Use `npm install` as the build command and `npm start` as the run command. The published app gets its own production database, separate from the workspace's; on its first start it copies `data/align.sqlite` if that file was published with the app. After publishing, everyone should use the published address, and invite links should be created from it.
 
 ## Verification and source
 

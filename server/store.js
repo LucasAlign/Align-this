@@ -90,12 +90,10 @@ function validDate(value) {
     new Date(value).toISOString().slice(0, 10) === value;
 }
 
-export function openStore(filename) {
-  const db = filename instanceof DatabaseSync ? filename : new DatabaseSync(filename);
+// The workspace tables. Every table has a single text primary key and text
+// columns, which lets server/postgres.js mirror them without knowing the model.
+export function createTables(db) {
   db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA busy_timeout = 5000;
-    PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS organizations (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS entries (
       id TEXT PRIMARY KEY, org TEXT NOT NULL REFERENCES organizations(id), section TEXT NOT NULL, data TEXT NOT NULL
@@ -105,6 +103,16 @@ export function openStore(filename) {
     CREATE TABLE IF NOT EXISTS discovery_runs (day TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS apps (id TEXT PRIMARY KEY, data TEXT NOT NULL);
   `);
+}
+
+export function openStore(filename) {
+  const db = filename instanceof DatabaseSync ? filename : new DatabaseSync(filename);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
+    PRAGMA foreign_keys = ON;
+  `);
+  createTables(db);
   const read = (table, id) => JSON.parse(db.prepare(`SELECT data FROM ${table} WHERE id = ?`).get(id)?.data || 'null');
   const list = table => db.prepare(`SELECT data FROM ${table}`).all().map(row => JSON.parse(row.data));
   const put = (table, item) => db.prepare(`INSERT INTO ${table} VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`).run(item.id, JSON.stringify(item));

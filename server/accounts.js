@@ -28,11 +28,15 @@ const view = user => ({
   lastSignIn: user.lastSignIn || null,
 });
 
-export function openAccounts(db, now = () => Date.now()) {
+export function createAccountTables(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL);
   `);
+}
+
+export function openAccounts(db, now = () => Date.now()) {
+  createAccountTables(db);
   const all = table => db.prepare(`SELECT data FROM ${table}`).all().map(row => JSON.parse(row.data));
   const get = (table, id) => {
     const row = db.prepare(`SELECT data FROM ${table} WHERE id = ?`).get(id);
