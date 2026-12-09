@@ -17,7 +17,17 @@ export function guessFocus(text, focuses) {
   return catchAll || hits[0] || '';
 }
 
-export async function discover({ day, apiKey, topics = DEFAULT_DISCOVERY.topics, keywords = DEFAULT_DISCOVERY.keywords, focuses = DEFAULT_FOCUSES, fetcher = fetch, pause = () => new Promise(resolve => setTimeout(resolve, 1100)) }) {
+// Guesses an organization type from its name, falling back to the first type
+// the app targets.
+export function guessType(name, targetTypes = []) {
+  if (/church|ministr(y|ies)|parish|chapel|fellowship/i.test(name)) return 'Church';
+  if (/chamber|association|alliance|council|network\b|league|guild/i.test(name)) return 'Association';
+  if (/agency|department/i.test(name)) return 'Agency';
+  if (/\b(inc|llc|ltd|co|company|corp)\b\.?/i.test(name) && !/foundation|nonprofit/i.test(name)) return 'Business';
+  return targetTypes[0] || 'Nonprofit';
+}
+
+export async function discover({ day, apiKey, topics = DEFAULT_DISCOVERY.topics, keywords = DEFAULT_DISCOVERY.keywords, focuses = DEFAULT_FOCUSES, targetTypes = ['Church', 'Nonprofit'], fetcher = fetch, pause = () => new Promise(resolve => setTimeout(resolve, 1100)) }) {
   const wanted = keywords.map(word => word.toLowerCase());
   const relevant = text => !wanted.length || wanted.some(word => text.toLowerCase().includes(word));
   const batchSize = 5;
@@ -41,7 +51,7 @@ export async function discover({ day, apiKey, topics = DEFAULT_DISCOVERY.topics,
         if (blocked.test(host) || results.has(host)) continue;
         results.set(host, {
           name, source, website: new URL(source).origin, state: code, summary,
-          type: /church|ministr(y|ies)/i.test(name) ? 'Church' : /agency/i.test(name) ? 'Agency' : 'Nonprofit',
+          type: guessType(name, targetTypes),
           focus: guessFocus(`${name} ${summary}`, focuses),
           scope: 'Local',
         });
@@ -64,7 +74,7 @@ export async function runDiscovery(store, { day, apiKey, useSwan, search = disco
     if (!store.claimRun(key)) continue;
     try {
       const county = viaSwan ? countyForRun(store.completedDiscoveryRuns('swan', app.id)) : null;
-      const candidates = county ? await swan(county) : await search({ day, apiKey, topics: settings.topics, keywords: settings.keywords, focuses: app.focuses });
+      const candidates = county ? await swan(county) : await search({ day, apiKey, topics: settings.topics, keywords: settings.keywords, focuses: app.focuses, targetTypes: app.targetTypes });
       const added = store.saveCandidates(candidates, app.id);
       store.finishRun(key, { day, app: app.id, status: 'completed', added, source: county ? 'swan' : 'brave', area: county ? county.name + ' County, PA' : 'United States' });
     } catch (error) {

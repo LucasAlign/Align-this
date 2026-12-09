@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
-import { openStore } from './store.js';
+import { openStore, DEFAULT_DISCOVERY } from './store.js';
 import { countsAt, loadMap } from '../src/map.js';
 import { today } from '../src/model.js';
 import { parseCsv } from '../src/csv.js';
 import { suggestFromInteractionNotes } from '../src/engage-suggestions.js';
 
-const organization = { name: 'Example Family Support', type: 'Nonprofit', focus: 'Both', scope: 'Regional', state: 'PA' };
+const organization = { name: 'Example Family Support', type: 'Nonprofit', scope: 'Regional', state: 'PA' };
 // The client shows one app at a time: each organization with that app's status and history.
 const inApp = (snapshot, app) => snapshot.organizations.filter(org => org.campaigns[app]).map(org => ({ ...org, ...org.campaigns[app] }));
 
@@ -86,7 +86,7 @@ test('moves organizations and entries from before apps into Wraparound', () => {
   const db = new DatabaseSync(':memory:');
   db.exec(`CREATE TABLE organizations (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE entries (id TEXT PRIMARY KEY, org TEXT NOT NULL REFERENCES organizations(id), section TEXT NOT NULL, data TEXT NOT NULL);`);
-  const legacy = { ...organization, id: 'o1', status: 'partnering', history: [{ date: '2026-11-01', state: 'PA', partnering: true }] };
+  const legacy = { ...organization, focus: 'Both', id: 'o1', status: 'partnering', history: [{ date: '2026-11-01', state: 'PA', partnering: true }] };
   db.prepare('INSERT INTO organizations VALUES (?, ?)').run('o1', JSON.stringify(legacy));
   db.prepare('INSERT INTO entries VALUES (?, ?, ?, ?)').run('e1', 'o1', 'tasks', JSON.stringify({ id: 'e1', org: 'o1', section: 'tasks', title: 'Call' }));
   db.prepare('INSERT INTO entries VALUES (?, ?, ?, ?)').run('e2', 'o1', 'contacts', JSON.stringify({ id: 'e2', org: 'o1', section: 'contacts', name: 'Pat' }));
@@ -165,7 +165,8 @@ test('daily discovery rotates states and keeps source evidence', async () => {
   };
   const first = await discover({ day: '2026-11-24', apiKey: 'test-key', fetcher, pause: async () => {} });
   const second = await discover({ day: '2026-11-25', apiKey: 'test-key', fetcher, pause: async () => {} });
-  assert.equal(requests.length, 20);
+  // Five states a day, one request per Wraparound topic.
+  assert.equal(requests.length, 2 * 5 * DEFAULT_DISCOVERY.topics.length);
   assert.equal(new Set(requests.map(query => query.split('"')[1])).size, 10);
   assert.equal(first.length, 1);
   assert.equal(first[0].type, 'Church');
@@ -178,6 +179,7 @@ test('runs discovery once a day for each app with its own topics', async () => {
   const { runDiscovery } = await import('./discovery.js');
   const store = openStore(':memory:');
   store.updateApp('steward', { discovery: { topics: ['church stewardship ministry'], keywords: ['steward'] } });
+  store.updateApp('sbra-collab', { discovery: { topics: [] } });
   const searches = [];
   const search = async ({ topics, keywords }) => {
     searches.push(topics);
@@ -189,7 +191,7 @@ test('runs discovery once a day for each app with its own topics', async () => {
   await runDiscovery(store, { day: '2026-12-07', apiKey: 'key', useSwan: false, search, swan });
   await runDiscovery(store, { day: '2026-12-07', apiKey: 'key', useSwan: false, search, swan });
   // Wraparound uses its default topics, Steward its own, and SBRA collab has none yet.
-  assert.deepEqual(searches, [['church stewardship ministry'], ['foster care nonprofit church ministry', 'adoption nonprofit family support agency']]);
+  assert.deepEqual(searches, [['church stewardship ministry'], DEFAULT_DISCOVERY.topics]);
   const { candidates, runs } = store.snapshot();
   assert.deepEqual(candidates.map(item => [item.app, item.name]).sort(), [['steward', 'Stewardship Church'], ['wraparound', 'Foster Ministry']]);
   assert.deepEqual(runs.map(run => [run.app, run.status, run.added]).sort(), [['steward', 'completed', 1], ['wraparound', 'completed', 1]]);
@@ -203,10 +205,14 @@ test('runs discovery once a day for each app with its own topics', async () => {
 test('gives each app its own focus options and values', async () => {
   const { guessFocus } = await import('./discovery.js');
   const store = openStore(':memory:');
-  assert.deepEqual(store.apps().map(app => [app.id, app.focuses]), [['steward', []], ['wraparound', ['Foster care', 'Adoption', 'Both']], ['sbra-collab', []]]);
-  // Steward has no options yet, so a focus is ignored rather than rejected.
-  const org = store.organization({ ...organization, app: 'steward', focus: 'Both' });
-  assert.equal(org.campaigns.steward.focus, '');
+  assert.deepEqual(store.apps().map(app => [app.id, app.focuses]), [
+    ['steward', ["Men's ministry", 'Fatherhood', 'Marriage', 'Faith & work']], ['wraparound', ['Foster care', 'Adoption', 'Both']],
+    ['sbra-collab', ['Small business member', 'Chamber or association', 'Business support', 'Coworking or incubator']]]);
+  // An app with no options ignores a focus rather than rejecting it.
+  store.addApp({ name: 'Engage' });
+  const org = store.organization({ ...organization, app: 'engage', focus: 'Both' });
+  assert.equal(org.campaigns.engage.focus, '');
+  store.organization({ ...organization, app: 'steward' });
   store.updateApp('steward', { focuses: ['Giving', 'Budgeting', 'Giving', ''] });
   assert.deepEqual(store.apps()[0].focuses, ['Giving', 'Budgeting']);
   assert.throws(() => store.campaign(org.id, 'steward', { focus: 'Adoption' }), /Choose a focus from Steward's list: Giving, Budgeting/);
@@ -227,4 +233,100 @@ test('gives each app its own focus options and values', async () => {
   assert.equal(guessFocus('Church budgeting class', ['Giving', 'Budgeting']), 'Budgeting');
   assert.equal(guessFocus('Church', []), '');
   store.db.close();
+});
+
+test('starts Steward and Wraparound with settings that fit them, once', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE apps (id TEXT PRIMARY KEY, data TEXT NOT NULL);');
+  const original = { topics: ['foster care nonprofit church ministry', 'adoption nonprofit family support agency'], keywords: ['foster care', 'foster family', 'foster families', 'adoption', 'adoptive'], swan: true };
+  db.prepare('INSERT INTO apps VALUES (?, ?)').run('steward', JSON.stringify({ id: 'steward', name: 'Steward', order: 0, focuses: [], discovery: { topics: [], keywords: [], swan: false } }));
+  db.prepare('INSERT INTO apps VALUES (?, ?)').run('wraparound', JSON.stringify({ id: 'wraparound', name: 'Wraparound', order: 1, focuses: ['Foster care', 'Adoption', 'Both'], discovery: original }));
+  db.prepare('INSERT INTO apps VALUES (?, ?)').run('sbra-collab', JSON.stringify({ id: 'sbra-collab', name: 'SBRA collab', order: 2, focuses: ['Custom'], discovery: { topics: ['mine'], keywords: [], swan: false } }));
+  const store = openStore(db);
+  const [steward, wraparound, sbra] = store.apps();
+  assert.deepEqual(steward.targetTypes, ['Church', 'Nonprofit']);
+  assert.equal(steward.focuses[0], "Men's ministry");
+  assert.ok(steward.discovery.topics.includes("church men's ministry"));
+  assert.deepEqual(wraparound.targetTypes, ['Church', 'Nonprofit']);
+  assert.ok(wraparound.discovery.keywords.includes('care community'));
+  // SBRA collab already had its own settings, so they are kept.
+  assert.deepEqual([sbra.targetTypes, sbra.focuses, sbra.discovery.topics], [[], ['Custom'], ['mine']]);
+  // Clearing Steward's settings later is respected.
+  store.updateApp('steward', { focuses: [], discovery: { topics: [] } });
+  assert.deepEqual(openStore(db).apps()[0].focuses, []);
+  db.close();
+});
+
+test('scores likelihood from fit, reachability and momentum, with overrides', async () => {
+  const { scoreOrganization } = await import('../src/score.js');
+  const store = openStore(':memory:');
+  const app = store.apps()[0];
+  const org = store.organization({ ...organization, name: "Grace Church Men's Ministry", type: 'Church', app: 'steward', focus: 'Fatherhood', website: 'https://grace.example/' });
+  const view = () => {
+    const raw = store.snapshot().organizations.find(item => item.id === org.id);
+    return { ...raw, ...raw.campaigns.steward };
+  };
+  const score = (entries = store.snapshot().entries, day = '2026-12-09') => scoreOrganization({ org: view(), app, entries, today: day });
+  // Fit 4 (type 2, focus 1, keyword 1) + website 1.
+  assert.equal(score().score, 5);
+  store.entry(org.id, 'contacts', { name: 'Pastor Dan', email: 'dan@grace.example' });
+  store.entry(org.id, 'interactions', { type: 'meeting', date: '2026-11-30', subject: 'Intro', app: 'steward' });
+  store.entry(org.id, 'tasks', { title: 'Send demo', priority: 'high', status: 'open', app: 'steward' });
+  store.campaign(org.id, 'steward', { status: 'potential' });
+  assert.equal(score().score, 10);
+  assert.equal(score(undefined, '2027-06-01').score, 9);
+  store.campaign(org.id, 'steward', { status: 'unable_to_sign' });
+  assert.equal(score().score, 2);
+  store.campaign(org.id, 'steward', { override: { score: 8, reason: 'New pastor' } });
+  assert.deepEqual([score().score, score().computed, score().override.reason], [8, 2, 'New pastor']);
+  assert.throws(() => store.campaign(org.id, 'steward', { override: { score: 11 } }), /1 to 10/);
+  store.campaign(org.id, 'steward', { override: null, status: 'partnering' });
+  assert.deepEqual([score().score, score().override], [10, null]);
+  const bare = store.organization({ ...organization, name: 'Agency', type: 'Agency', app: 'steward' });
+  assert.equal(scoreOrganization({ org: { ...bare, ...store.snapshot().organizations.find(item => item.id === bare.id).campaigns.steward }, app, entries: [], today: '2026-12-09' }).score, 1);
+  store.db.close();
+});
+
+test('guesses organization types for discovery results', async () => {
+  const { guessType } = await import('./discovery.js');
+  assert.equal(guessType('Grace Community Church'), 'Church');
+  assert.equal(guessType('Greater Reading Chamber Alliance'), 'Association');
+  assert.equal(guessType('Smith Plumbing LLC'), 'Business');
+  assert.equal(guessType('Hope Foundation Inc.'), 'Nonprofit');
+  assert.equal(guessType('Main Street Bakery', ['Business', 'Association']), 'Business');
+});
+
+test('team invites set passwords once, expire, and reset sessions', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { openAccounts } = await import('./accounts.js');
+  let clock = Date.parse('2026-12-01T12:00:00Z');
+  const accounts = openAccounts(new DatabaseSync(':memory:'), () => clock);
+  const { user, token } = accounts.invite({ name: 'Bryant', email: ' Bryant@LucasAlign.com ' });
+  assert.equal(user.email, 'bryant@lucasalign.com');
+  assert.equal(user.status, 'invited');
+  assert.throws(() => accounts.invite({ name: 'Again', email: 'bryant@lucasalign.com' }), /already on the team/);
+  assert.throws(() => accounts.invite({ name: 'No email', email: 'nope' }), /valid email/);
+  assert.equal(accounts.inviteFor('wrong'), null);
+  assert.throws(() => accounts.acceptInvite(token, 'short'), /at least 10/);
+  assert.equal(accounts.acceptInvite(token, 'correct horse battery').status, 'active');
+  assert.throws(() => accounts.acceptInvite(token, 'another password'), /expired or was already used/);
+  assert.equal(accounts.verify('BRYANT@lucasalign.com', 'correct horse battery').id, user.id);
+  assert.equal(accounts.verify('bryant@lucasalign.com', 'wrong password!'), null);
+  assert.equal(accounts.verify('nobody@lucasalign.com', 'correct horse battery'), null);
+
+  const session = accounts.startSession(user.id);
+  assert.equal(accounts.session(session).userId, user.id);
+  const reset = accounts.reinvite(user.id);
+  assert.equal(accounts.verify('bryant@lucasalign.com', 'correct horse battery')?.id, user.id, 'The old password works until a new one is set.');
+  accounts.acceptInvite(reset.token, 'a brand new password');
+  assert.equal(accounts.session(session), null, 'A new password signs out other sessions.');
+
+  const later = accounts.invite({ name: 'Austin', email: 'austin@lucasalign.com' });
+  clock += 8 * 24 * 60 * 60 * 1000;
+  assert.equal(accounts.inviteFor(later.token), null, 'Invites expire after 7 days.');
+  const kept = accounts.startSession(user.id);
+  accounts.remove(user.id);
+  assert.equal(accounts.session(kept), null);
+  assert.deepEqual(accounts.list().map(item => item.name), ['Austin']);
+  assert.ok(!JSON.stringify(accounts.list()).includes('Hash'));
 });

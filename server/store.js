@@ -35,7 +35,15 @@ const SHARED_SECTIONS = new Set(['contacts']);
 // Each app has its own discovery search topics and, optionally, words a result
 // must mention to be kept. Wraparound starts with the original foster care and
 // adoption searches and the Pennsylvania SWAN directory; other apps start empty.
+// Wraparound helps churches and nonprofits build care communities that wrap
+// around foster and adoptive families.
 export const DEFAULT_DISCOVERY = {
+  topics: ['foster care ministry church', 'foster adoptive family support nonprofit', 'church care community foster families', 'wraparound support foster families'],
+  keywords: ['foster care', 'foster family', 'foster families', 'foster parents', 'adoption', 'adoptive', 'kinship', 'wraparound', 'care community', 'orphan care'],
+  swan: true,
+};
+// Wraparound's settings before its targeting was refined; replaced once if unchanged.
+const ORIGINAL_DISCOVERY = {
   topics: ['foster care nonprofit church ministry', 'adoption nonprofit family support agency'],
   keywords: ['foster care', 'foster family', 'foster families', 'adoption', 'adoptive'],
   swan: true,
@@ -44,6 +52,31 @@ const EMPTY_DISCOVERY = { topics: [], keywords: [], swan: false };
 // Each app lists its own focus options. Wraparound keeps the original ones;
 // an app with no options doesn't use the field.
 export const DEFAULT_FOCUSES = ['Foster care', 'Adoption', 'Both'];
+// Steward markets an accountability app to Christian men's ministries. These
+// starting settings are applied once, the first time scoring settings are added,
+// and only if Steward's focus and discovery are still empty.
+const STEWARD_DEFAULTS = {
+  focuses: ["Men's ministry", 'Fatherhood', 'Marriage', 'Faith & work'],
+  discovery: {
+    topics: ["church men's ministry", "Christian men's ministry fatherhood", 'Christian businessmen fellowship', "men's accountability group church"],
+    keywords: ["men's ministry", "men's ministries", 'mens ministry', 'fatherhood', 'fathers', 'husbands', 'manhood', 'businessmen', 'business men', 'accountability'],
+    swan: false,
+  },
+  targetTypes: ['Church', 'Nonprofit'],
+};
+// SBRA collab is a modern chamber of commerce: a directory, feed and networking
+// hub that helps small businesses thrive. It targets small businesses and the
+// chambers, associations and support groups that gather them.
+const SBRA_DEFAULTS = {
+  focuses: ['Small business member', 'Chamber or association', 'Business support', 'Coworking or incubator'],
+  discovery: {
+    topics: ['chamber of commerce small business', 'small business networking group', 'small business development center', 'coworking space entrepreneurs'],
+    keywords: ['small business', 'chamber', 'business association', 'networking', 'entrepreneur', 'business owners', 'coworking', 'incubator', 'main street'],
+    swan: false,
+  },
+  targetTypes: ['Business', 'Association', 'Nonprofit'],
+};
+const typeList = value => types.filter(type => Array.isArray(value) && value.includes(type));
 const focusList = value => [...new Set((Array.isArray(value) ? value : []).map(item => clean(item, 60)).filter(Boolean))].slice(0, 12);
 function discoverySettings(input) {
   const lines = (value, max, limit) => (Array.isArray(value) ? value : []).map(item => clean(item, limit)).filter(Boolean).slice(0, max);
@@ -117,6 +150,15 @@ export function openStore(filename) {
       put('apps', { ...item, discovery: structuredClone(item.id === LEGACY_APP ? DEFAULT_DISCOVERY : EMPTY_DISCOVERY) });
     }
     for (const item of apps().filter(entry => !entry.focuses)) put('apps', { ...item, focuses: item.id === LEGACY_APP ? [...DEFAULT_FOCUSES] : [] });
+    for (const item of apps().filter(entry => !entry.targetTypes)) {
+      const untouched = !item.focuses.length && !item.discovery.topics.length;
+      const defaults = { steward: STEWARD_DEFAULTS, 'sbra-collab': SBRA_DEFAULTS }[item.id];
+      if (defaults && untouched) put('apps', { ...item, ...structuredClone(defaults) });
+      else if (item.id === LEGACY_APP) {
+        const unchanged = JSON.stringify(item.discovery) === JSON.stringify(ORIGINAL_DISCOVERY);
+        put('apps', { ...item, targetTypes: ['Church', 'Nonprofit'], discovery: unchanged ? structuredClone(DEFAULT_DISCOVERY) : item.discovery });
+      } else put('apps', { ...item, targetTypes: [] });
+    }
     for (const item of list('candidates').filter(entry => !entry.app)) put('candidates', { ...item, app: LEGACY_APP });
     // Organizations from before apps existed belong to Wraparound.
     for (const org of list('organizations').filter(item => !item.campaigns)) {
@@ -194,6 +236,12 @@ export function openStore(filename) {
     const id = app(appId);
     mark(org, id, status(input.status ?? org.campaigns[id]?.status));
     if (input.focus !== undefined) org.campaigns[id].focus = focus(id, input.focus);
+    if (input.override === null) delete org.campaigns[id].scoreOverride;
+    if (input.override) {
+      const score = Number(input.override.score);
+      if (!Number.isInteger(score) || score < 1 || score > 10) throw new Error('Choose a score from 1 to 10.');
+      org.campaigns[id].scoreOverride = { score, reason: clean(input.override.reason, 200), date: today() };
+    }
     else org.campaigns[id].focus ??= '';
     put('organizations', org);
     return org;
@@ -220,7 +268,7 @@ export function openStore(filename) {
     const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'app';
     let id = base;
     for (let n = 2; read('apps', id); n++) id = `${base}-${n}`;
-    const item = { id, name, order: Math.max(-1, ...existing.map(entry => entry.order)) + 1, discovery: structuredClone(EMPTY_DISCOVERY), focuses: [] };
+    const item = { id, name, order: Math.max(-1, ...existing.map(entry => entry.order)) + 1, discovery: structuredClone(EMPTY_DISCOVERY), focuses: [], targetTypes: [] };
     put('apps', item);
     return item;
   }
@@ -237,6 +285,7 @@ export function openStore(filename) {
     if (input.name !== undefined) item.name = appName(input, item.id);
     if (input.discovery !== undefined) item.discovery = discoverySettings(input.discovery);
     if (input.focuses !== undefined) item.focuses = focusList(input.focuses);
+    if (input.targetTypes !== undefined) item.targetTypes = typeList(input.targetTypes);
     put('apps', item);
     return item;
   }

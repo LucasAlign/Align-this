@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { openStore } from './store.js';
+import { openAccounts, INVITE_DAYS, MIN_PASSWORD } from './accounts.js';
 import { scheduleDiscovery } from './discovery.js';
 
 const host = process.env.HOST || '127.0.0.1';
@@ -13,8 +14,10 @@ const credentials = user && password ? Buffer.from(`${user}:${password}`).toStri
 if (!credentials && !['127.0.0.1', '::1', 'localhost'].includes(host)) {
   throw new Error('Set ALIGN_USER and ALIGN_PASSWORD before binding to a shared interface.');
 }
-// The session cookie is derived from the credentials, so changing the password signs everyone out.
-const session = credentials ? createHmac('sha256', password).update(`align-session:${user}`).digest('hex') : '';
+// ALIGN_USER is the workspace owner, who can invite team members. Changing
+// ALIGN_PASSWORD signs the owner out everywhere.
+const ownerStamp = credentials ? createHmac('sha256', password).update(`align-owner:${user}`).digest('hex') : '';
+const owner = { id: 'owner', name: user || 'Owner', email: '', role: 'owner' };
 const useSwan = process.env.DISCOVERY_SOURCE === 'swan';
 const discoveryEnabled = useSwan || Boolean(process.env.BRAVE_SEARCH_API_KEY);
 const hour = Number(process.env.DISCOVERY_HOUR ?? 6);
@@ -22,6 +25,7 @@ if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw new Error('DISCOVERY
 const filename = process.env.ALIGN_DATABASE === ':memory:' ? ':memory:' : resolve(process.env.ALIGN_DATABASE || 'data/align.sqlite');
 if (filename !== ':memory:') mkdirSync(dirname(filename), { recursive: true });
 const store = openStore(filename);
+const accounts = openAccounts(store.db);
 const frameAncestors = process.env.ALIGN_FRAME_ANCESTORS?.trim() || "'none'";
 if (/[;,\r\n]/.test(frameAncestors)) throw new Error('ALIGN_FRAME_ANCESTORS must be a space-separated source list.');
 const digest = value => createHash('sha256').update(value).digest();
@@ -35,6 +39,7 @@ const assets = new Map([
   ['/map.js', ['src/map.js', 'text/javascript; charset=utf-8']],
   ['/csv.js', ['src/csv.js', 'text/javascript; charset=utf-8']],
   ['/fireworks.js', ['src/fireworks.js', 'text/javascript; charset=utf-8']],
+  ['/score.js', ['src/score.js', 'text/javascript; charset=utf-8']],
   ['/us-states.json', ['public/us-states.json', 'application/json']],
 ]);
 
@@ -55,35 +60,99 @@ const body = async request => {
 
 const same = (a, b) => timingSafeEqual(digest(a), digest(b));
 const cookies = request => Object.fromEntries((request.headers.cookie || '').split(';').map(part => part.trim().split('=')));
-const signedIn = request => same(request.headers.authorization || '', `Basic ${credentials}`) || same(cookies(request).align_session || '', session);
+const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+function currentUser(request) {
+  if (!credentials) return owner;
+  if (same(request.headers.authorization || '', `Basic ${credentials}`)) return owner;
+  const session = accounts.session(cookies(request).align_session);
+  if (!session) return null;
+  if (session.userId === owner.id) return session.stamp === ownerStamp ? owner : null;
+  return accounts.get(session.userId);
+}
 // Behind HTTPS (Replit, a reverse proxy) the cookie must also work when the app is framed by a preview pane.
 const sessionCookie = (request, value, maxAge) => `align_session=${value}; Path=/; HttpOnly; Max-Age=${maxAge}; `
   + (request.headers['x-forwarded-proto'] === 'https' ? 'Secure; SameSite=None; Partitioned' : 'SameSite=Strict');
-const loginPage = (error = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sign in · Align-this</title><link rel="stylesheet" href="/style.css"></head><body><main><form class="panel login" method="post" action="/login">
-<h1>Sign in</h1><p>Use the workspace login set in ALIGN_USER and ALIGN_PASSWORD.</p>
-<label>Username<input name="user" autocomplete="username" required autofocus></label>
+const signIn = (request, response, userId, stamp) => response.writeHead(303, {
+  'Set-Cookie': sessionCookie(request, accounts.startSession(userId, stamp), 60 * 60 * 24 * 30), Location: '/',
+}).end();
+// Invite links use the address the owner is browsing from unless ALIGN_PUBLIC_URL is set.
+function baseUrl(request) {
+  const configured = process.env.ALIGN_PUBLIC_URL?.trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  const hostHeader = /^[a-z0-9.\-:[\]]+$/i.test(request.headers.host || '') ? request.headers.host : `localhost:${server.address().port}`;
+  return `${request.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${hostHeader}`;
+}
+// Slow down password guessing: 10 failures per address and per email in 15 minutes.
+const failures = new Map();
+const blocked = keys => keys.some(key => (failures.get(key) || []).filter(time => time > Date.now() - 15 * 60_000).length >= 10);
+const fail = keys => keys.forEach(key => failures.set(key, [...(failures.get(key) || []).filter(time => time > Date.now() - 15 * 60_000), Date.now()]));
+const page = (title, content) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title} · Align-this</title><link rel="stylesheet" href="/style.css"></head><body><main>${content}</main></body></html>`;
+const loginPage = (error = '', email = '') => page('Sign in', `<form class="panel login" method="post" action="/login">
+<h1>Sign in</h1><p>Use the email you were invited with, or the owner's username.</p>
+<label>Email or username<input name="user" autocomplete="username" value="${escapeHtml(email)}" required autofocus></label>
 <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
-<p class="error" role="alert">${error}</p><button class="primary">Sign in</button></form></main></body></html>`;
+<p class="error" role="alert">${escapeHtml(error)}</p><button class="primary">Sign in</button>
+<p class="hint">Forgot your password? Ask the workspace owner for a new invite link.</p></form>`);
+const invitePage = (member, token, error = '') => member
+  ? page('Set your password', `<form class="panel login" method="post" action="/invite">
+<h1>Welcome, ${escapeHtml(member.name)}</h1><p>${member.status === 'active' ? 'Choose a new password' : 'Choose a password'} for <strong>${escapeHtml(member.email)}</strong>. You'll use it with this email to sign in to Align-this.</p>
+<input type="hidden" name="token" value="${escapeHtml(token)}"><input type="email" name="email" value="${escapeHtml(member.email)}" autocomplete="username" hidden>
+<label>Password<input name="password" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD}" required autofocus></label>
+<label>Confirm password<input name="confirm" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD}" required></label>
+<p class="hint">At least ${MIN_PASSWORD} characters.</p>
+<p class="error" role="alert">${escapeHtml(error)}</p><button class="primary">Set password and sign in</button></form>`)
+  : page('Invite expired', `<div class="panel login"><h1>This link has expired</h1>
+<p>Invite links work once and expire after ${INVITE_DAYS} days. Ask the workspace owner to send you a new one.</p><a class="button" href="/">Go to sign in</a></div>`);
 
 const server = createServer(async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Content-Security-Policy', `default-src 'self'; frame-ancestors ${frameAncestors}; base-uri 'none'; form-action 'self'`);
-  const path = new URL(request.url, 'http://localhost').pathname;
-  if (credentials && !signedIn(request)) {
+  response.setHeader('Referrer-Policy', 'no-referrer');
+  const url = new URL(request.url, 'http://localhost');
+  const path = url.pathname;
+  const sameSite = request.headers['sec-fetch-site'] !== 'cross-site';
+  if (path === '/invite' && request.method === 'GET') {
+    const token = url.searchParams.get('token') || '';
+    const member = accounts.inviteFor(token);
+    response.writeHead(member ? 200 : 410, { 'Content-Type': 'text/html; charset=utf-8' }).end(invitePage(member, token));
+    return;
+  }
+  if (path === '/invite' && request.method === 'POST' && sameSite) {
+    const form = new URLSearchParams(await text(request));
+    const token = form.get('token') || '';
+    const member = accounts.inviteFor(token);
+    try {
+      if (member && form.get('password') !== form.get('confirm')) throw new Error("The passwords didn't match.");
+      const activated = accounts.acceptInvite(token, form.get('password'));
+      console.log(`${activated.email} set a password.`);
+      signIn(request, response, activated.id);
+    } catch (error) {
+      response.writeHead(member ? 400 : 410, { 'Content-Type': 'text/html; charset=utf-8' }).end(invitePage(member, token, error.message));
+    }
+    return;
+  }
+  const me = currentUser(request);
+  if (!me) {
     if (path === '/style.css' && request.method === 'GET') {
       response.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' }).end(await readFile(new URL('../public/style.css', import.meta.url)));
       return;
     }
-    if (path === '/login' && request.method === 'POST' && request.headers['sec-fetch-site'] !== 'cross-site') {
+    if (path === '/login' && request.method === 'POST' && sameSite) {
       const form = new URLSearchParams(await text(request));
-      if (same(form.get('user')?.trim() || '', user) & same(form.get('password')?.trim() || '', password)) {
-        response.writeHead(303, { 'Set-Cookie': sessionCookie(request, session, 60 * 60 * 24 * 30), Location: '/' }).end();
+      const name = form.get('user')?.trim() || '';
+      const keys = [`ip:${request.socket.remoteAddress}`, `user:${name.toLowerCase()}`];
+      if (blocked(keys)) {
+        response.writeHead(429, { 'Content-Type': 'text/html; charset=utf-8' }).end(loginPage('Too many attempts. Wait 15 minutes and try again.', name));
         return;
       }
-      console.log(`Sign-in failed for user "${form.get('user') || ''}".`);
-      response.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' }).end(loginPage('That username and password did not match.'));
+      if (same(name, user) & same(form.get('password')?.trim() || '', password)) return signIn(request, response, owner.id, ownerStamp);
+      const member = accounts.verify(name, form.get('password'));
+      if (member) return signIn(request, response, member.id);
+      fail(keys);
+      console.log(`Sign-in failed for "${name}".`);
+      response.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' }).end(loginPage('That email or username and password did not match.', name));
       return;
     }
     if (path.startsWith('/api')) {
@@ -93,7 +162,8 @@ const server = createServer(async (request, response) => {
     response.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' }).end(loginPage());
     return;
   }
-  if (path === '/logout' && request.method === 'POST') {
+  if (path === '/logout' && request.method === 'POST' && sameSite) {
+    accounts.endSession(cookies(request).align_session);
     response.writeHead(303, { 'Set-Cookie': sessionCookie(request, '', 0), Location: '/' }).end();
     return;
   }
@@ -106,7 +176,15 @@ const server = createServer(async (request, response) => {
       response.writeHead(200, { 'Content-Type': type }).end(data);
       return;
     }
-    if (path === '/api' && method === 'GET') return json(200, { ...store.snapshot(), discoveryEnabled, discoverySource: useSwan ? "swan" : "brave", braveConfigured: Boolean(process.env.BRAVE_SEARCH_API_KEY), discoveryHour: hour });
+    const ownerOnly = () => {
+      if (me.role !== 'owner') throw Object.assign(new Error('Only the workspace owner can manage the team.'), { status: 403 });
+    };
+    const withLink = ({ user: member, token }) => ({ user: member, link: `${baseUrl(request)}/invite?token=${token}`, expiresInDays: INVITE_DAYS });
+    if (path === '/api/users' && method === 'GET') {
+      ownerOnly();
+      return json(200, accounts.list());
+    }
+    if (path === '/api' && method === 'GET') return json(200, { ...store.snapshot(), me: { name: me.name, email: me.email, role: me.role }, discoveryEnabled, discoverySource: useSwan ? "swan" : "brave", braveConfigured: Boolean(process.env.BRAVE_SEARCH_API_KEY), discoveryHour: hour });
     if (!['POST', 'PUT', 'DELETE'].includes(method) || !path.startsWith('/api/')) return json(404, { error: 'Not found.' });
     if (request.headers['sec-fetch-site'] === 'cross-site' || !/^application\/json(?:;|$)/i.test(request.headers['content-type'] || '')) {
       return json(415, { error: 'Use a same-origin JSON request.' });
@@ -115,8 +193,21 @@ const server = createServer(async (request, response) => {
     if (path === '/api/organizations' && method === 'POST') return json(201, store.organization(input));
     if (path === '/api/import' && method === 'POST' && Array.isArray(input?.rows) && input.rows.length <= 1000) return json(201, store.importOrganizations(input.rows, input.app));
     if (path === '/api/apps' && method === 'POST') return json(201, store.addApp(input));
+    if (path === '/api/users' && method === 'POST') {
+      ownerOnly();
+      return json(201, withLink(accounts.invite(input)));
+    }
     const [, , resource, id, section, entryId, ...extra] = path.split('/');
     if (extra.length) return json(404, { error: 'Not found.' });
+    if (resource === 'users' && id && section === 'invite' && !entryId && method === 'POST') {
+      ownerOnly();
+      return json(200, withLink(accounts.reinvite(id)));
+    }
+    if (resource === 'users' && id && !section && method === 'DELETE') {
+      ownerOnly();
+      accounts.remove(id);
+      return json(200, { ok: true });
+    }
     if (resource === 'apps' && id && !section && method === 'PUT') return json(200, store.updateApp(id, input));
     if (resource === 'apps' && id && !section && method === 'DELETE') return json(200, store.deleteApp(id, input));
     if (resource === 'organizations' && id && section === 'campaigns' && entryId) {
@@ -135,12 +226,12 @@ const server = createServer(async (request, response) => {
     }
     return json(404, { error: 'Not found.' });
   } catch (error) {
-    return json(400, { error: error.message });
+    return json(error.status || 400, { error: error.message });
   }
 });
 server.listen(Number(process.env.PORT || 3000), host, () => {
   console.log(`Align-this listening on http://${host}:${server.address().port}`);
-  console.log(credentials ? `Sign-in required: username "${user}".` : 'Sign-in disabled (local only).');
+  console.log(credentials ? `Sign-in required: owner username "${user}", ${accounts.list().filter(item => item.status === 'active').length} team member(s) with passwords.` : 'Sign-in disabled (local only).');
 });
 
 scheduleDiscovery(store, process.env.BRAVE_SEARCH_API_KEY, hour, useSwan);

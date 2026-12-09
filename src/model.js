@@ -4,7 +4,7 @@ export const states = Object.fromEntries(
     return [code, { fips, name: name.join(' ') }];
   })
 );
-export const types = ['Nonprofit', 'Church', 'Agency'];
+export const types = ['Nonprofit', 'Church', 'Agency', 'Business', 'Association'];
 export const focuses = ['Foster care', 'Adoption', 'Both'];
 export const scopes = ['Local', 'Regional', 'National'];
 export const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
