@@ -338,6 +338,7 @@ function setData(next, initial = false) {
   }
   derive();
   renderSwitcher();
+  renderAccount();
   const fresh = [...partnerIds()].filter(id => !before.has(id));
   if (!initial && fresh.length && fresh.length <= 3) celebrations.push(...fresh);
 }
@@ -621,6 +622,71 @@ document.querySelector('#app-switch').addEventListener('click', event => {
     }, 'Add app');
   }
 });
+function renderAccount() {
+  const me = raw.me;
+  document.querySelector('#account').innerHTML = me ? `${me.role === 'owner' ? button('team', 'Team') : ''}
+    <span class="who" title="${escape(me.email || 'Workspace owner')}">${escape(me.name)}</span>
+    <form method="post" action="/logout"><button>Sign out</button></form>` : '';
+}
+
+const inviteEmail = (member, link, days) => {
+  const first = member.name.split(/\s+/)[0];
+  const subject = 'Your invite to Align-this';
+  const body = `Hi ${first},\n\nYou're invited to Align-this, Lucas Align's outreach workspace for Steward, Wraparound and SBRA collab.\n\nOpen this link to choose your password (it works once and expires in ${days} days):\n${link}\n\nAfter that, sign in with ${member.email} and your password.\n`;
+  return `mailto:${encodeURIComponent(member.email).replace("%40", "@")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+};
+const linkRow = ({ user: member, link, expiresInDays }) => `<article><div><h3>${escape(member.name)}</h3><p>${escape(member.email)}</p>
+  <input class="invite-link" readonly value="${escape(link)}" aria-label="Invite link for ${escape(member.name)}"></div>
+  <div class="actions">${button('copy-link', 'Copy link')}<a class="button primary" href="${escape(inviteEmail(member, link, expiresInDays))}" target="_blank" rel="noopener">Email invite</a></div></article>`;
+
+async function manageTeam(links = []) {
+  const members = await request('/users');
+  if (dialog.open) dialog.close();
+  const when = value => value ? new Date(value).toLocaleDateString() : '';
+  dialog.innerHTML = `<div class="panel-head"><h2>Team</h2><button type="button" data-close aria-label="Close">×</button></div>
+    ${links.length ? `<section class="new-links"><h3>Send ${links.length === 1 ? 'this link' : 'these links'}</h3>
+      <p>Each link lets one person choose a password. It works once and expires in ${links[0].expiresInDays} days. <strong>Email invite</strong> opens your email app with a message ready to send; or copy the link and send it yourself.</p>
+      <div class="entries">${links.map(linkRow).join('')}</div></section>` : ''}
+    <div class="entries">
+      <article><div><h3>${escape(raw.me.name)} <span class="badge green">Owner</span></h3><p>Signs in with ALIGN_USER and ALIGN_PASSWORD. Can invite and remove people.</p></div></article>
+      ${members.map(member => `<article><div><h3>${escape(member.name)} ${member.status === 'active' ? '<span class="badge">Active</span>' : '<span class="badge amber">Invited</span>'}</h3>
+        <p>${escape(member.email)}${member.status === 'active' ? (member.lastSignIn ? ` · last signed in ${when(member.lastSignIn)}` : ` · joined ${when(member.activatedAt)}`) : member.inviteExpires > Date.now() ? ` · invite expires ${when(member.inviteExpires)}` : ' · invite expired'}</p></div>
+        <div class="actions">${button('reinvite', member.status === 'active' ? 'Password reset link' : 'New invite link', `data-value="${escape(member.id)}"`)}${button('remove-member', 'Remove', `data-value="${escape(member.id)}" data-name="${escape(member.name)}"`)}</div></article>`).join('')}
+    </div>
+    <div class="actions end">${button('invite', 'Invite people', 'class="primary"')}</div>`;
+  dialog.setAttribute('aria-label', 'Team');
+  dialog.showModal();
+}
+
+function invitePeople() {
+  edit('Invite people', `<p class="wide">Team members can see and change everything in every app. Only you can invite or remove people.</p>
+    <label class="wide">People<textarea name="people" rows="5" placeholder="James, james@example.com" required></textarea><small>One person per line: name, then email.</small></label>`, async values => {
+    const people = values.people.split('\n').map(line => line.trim()).filter(Boolean).map(line => {
+      const match = line.match(/^(.*?)[\s,;<]+([^\s,;<>]+@[^\s,;<>]+)>?$/);
+      if (!match || !match[1].trim()) throw new Error(`Write "name, email" on each line. Check: ${line}`);
+      return { name: match[1].trim().replace(/[,;]$/, ''), email: match[2] };
+    });
+    if (people.length > 20) throw new Error('Invite at most 20 people at a time.');
+    const links = [];
+    for (const person of people) {
+      try {
+        links.push(await request('/users', 'POST', person));
+      } catch (error) {
+        if (links.length) {
+          // Show the links already made so they aren't lost.
+          return () => manageTeam(links).then(() => reportError(`${error.message} The people before it were invited.`));
+        }
+        throw error;
+      }
+    }
+    return () => manageTeam(links);
+  }, 'Create invite links');
+}
+
+document.querySelector('#account').addEventListener('click', event => {
+  if (event.target.closest('[data-action=team]')) manageTeam().catch(error => reportError(error.message));
+});
+
 function manageApps() {
   if (dialog.open) dialog.close();
   dialog.innerHTML = `<div class="panel-head"><h2>Manage apps</h2><button type="button" data-close aria-label="Close">×</button></div>
@@ -684,6 +750,22 @@ dialog.addEventListener('click', event => {
   if (control?.dataset.action === 'app-focus') focusSettings(item);
   if (control?.dataset.action === 'app-scoring') scoringSettings(item);
   if (control?.dataset.action === 'delete-app') deleteApp(item);
+  if (control?.dataset.action === 'invite') invitePeople();
+  if (control?.dataset.action === 'copy-link') {
+    const input = control.closest('article').querySelector('.invite-link');
+    input.select();
+    navigator.clipboard?.writeText(input.value).then(() => { control.textContent = 'Copied'; }, () => { document.execCommand('copy'); control.textContent = 'Copied'; });
+  }
+  if (control?.dataset.action === 'reinvite') {
+    request('/users/' + control.dataset.value + '/invite', 'POST', {}).then(result => manageTeam([result])).catch(error => reportError(error.message));
+  }
+  if (control?.dataset.action === 'remove-member') {
+    const name = control.dataset.name;
+    edit(`Remove ${escape(name)}`, `<p class="wide">${escape(name)} will be signed out and can no longer sign in. Their work in the workspace stays. You can invite them again later.</p>`, async () => {
+      await request('/users/' + control.dataset.value, 'DELETE', {});
+      return () => manageTeam();
+    }, 'Remove');
+  }
   if (control?.dataset.action === 'add-app') document.querySelector('#app-switch [data-action=add-app]').click();
 });
 dialog.addEventListener('close', () => setTimeout(celebrateNext, 300));

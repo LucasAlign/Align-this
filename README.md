@@ -59,6 +59,16 @@ With `DISCOVERY_SOURCE=swan`, apps that have the Pennsylvania SWAN directory tur
 
 Results are deduplicated by website domain within each app and saved with source links and discovery dates. An organization another app already has can still be suggested. Review the suggested name, location, type, and focus before approval. Approval adds the organization to that app as **Unreached**, reusing the existing record if another app already has it.
 
+## Team
+
+`ALIGN_USER` is the workspace owner. Signed in as the owner, open **Team** in the top bar and click **Invite people**. Enter one person per line (`James, james@example.com`). Each person gets a one-time link, valid for 7 days, where they choose a password of at least 10 characters. **Email invite** opens your email app with the message ready to send, or **Copy link** to send it another way. They then sign in with their email and password.
+
+- Team members can see and change everything in every app. Only the owner can invite or remove people.
+- If someone loses their link or forgets their password, click **New invite link** or **Password reset link** next to their name and send them the new link. Setting a new password signs them out on their other devices.
+- **Remove** signs the person out and stops them signing in. Their work stays.
+- Invite links use the address you're browsing from. Set `ALIGN_PUBLIC_URL` (for example `https://align.example.com`) to use a fixed address instead.
+- Ten failed sign-ins for one email or from one address in 15 minutes blocks further tries for a while.
+
 ## Shared deployment
 
 For access beyond the local machine, configure `ALIGN_USER` and `ALIGN_PASSWORD` (browsers get a sign-in page; scripts can use HTTP Basic auth), set `HOST` as required, and put the service behind an HTTPS reverse proxy. Set `ALIGN_DATABASE` to a file on a persistent volume. The application uses one shared workspace login.

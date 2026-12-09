@@ -295,3 +295,38 @@ test('guesses organization types for discovery results', async () => {
   assert.equal(guessType('Hope Foundation Inc.'), 'Nonprofit');
   assert.equal(guessType('Main Street Bakery', ['Business', 'Association']), 'Business');
 });
+
+test('team invites set passwords once, expire, and reset sessions', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { openAccounts } = await import('./accounts.js');
+  let clock = Date.parse('2026-12-01T12:00:00Z');
+  const accounts = openAccounts(new DatabaseSync(':memory:'), () => clock);
+  const { user, token } = accounts.invite({ name: 'Bryant', email: ' Bryant@LucasAlign.com ' });
+  assert.equal(user.email, 'bryant@lucasalign.com');
+  assert.equal(user.status, 'invited');
+  assert.throws(() => accounts.invite({ name: 'Again', email: 'bryant@lucasalign.com' }), /already on the team/);
+  assert.throws(() => accounts.invite({ name: 'No email', email: 'nope' }), /valid email/);
+  assert.equal(accounts.inviteFor('wrong'), null);
+  assert.throws(() => accounts.acceptInvite(token, 'short'), /at least 10/);
+  assert.equal(accounts.acceptInvite(token, 'correct horse battery').status, 'active');
+  assert.throws(() => accounts.acceptInvite(token, 'another password'), /expired or was already used/);
+  assert.equal(accounts.verify('BRYANT@lucasalign.com', 'correct horse battery').id, user.id);
+  assert.equal(accounts.verify('bryant@lucasalign.com', 'wrong password!'), null);
+  assert.equal(accounts.verify('nobody@lucasalign.com', 'correct horse battery'), null);
+
+  const session = accounts.startSession(user.id);
+  assert.equal(accounts.session(session).userId, user.id);
+  const reset = accounts.reinvite(user.id);
+  assert.equal(accounts.verify('bryant@lucasalign.com', 'correct horse battery')?.id, user.id, 'The old password works until a new one is set.');
+  accounts.acceptInvite(reset.token, 'a brand new password');
+  assert.equal(accounts.session(session), null, 'A new password signs out other sessions.');
+
+  const later = accounts.invite({ name: 'Austin', email: 'austin@lucasalign.com' });
+  clock += 8 * 24 * 60 * 60 * 1000;
+  assert.equal(accounts.inviteFor(later.token), null, 'Invites expire after 7 days.');
+  const kept = accounts.startSession(user.id);
+  accounts.remove(user.id);
+  assert.equal(accounts.session(kept), null);
+  assert.deepEqual(accounts.list().map(item => item.name), ['Austin']);
+  assert.ok(!JSON.stringify(accounts.list()).includes('Hash'));
+});
