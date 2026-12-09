@@ -3,6 +3,7 @@ import { ENGAGEMENT_STATUS as statuses, ENGAGEMENT_STATUS_ORDER as statusOrder, 
 import { suggestFromInteractionNotes } from './engage-suggestions.js';
 import { countsAt, loadMap } from './map.js';
 import { createFireworks } from './fireworks.js';
+import { scoreOrganization, scoreLevel, scoreSummary } from './score.js';
 import { csvFields, downloadCsv, parseCsv } from './csv.js';
 
 const app = document.querySelector('#app');
@@ -15,7 +16,7 @@ const options = (items, selected) => items.map(item => {
 const enumOptions = object => Object.entries(object).map(([key, item]) => [key, item.label]);
 const statusOptions = statusOrder.map(key => [key, statuses[key].label]);
 const stateOptions = Object.entries(states).map(([code, state]) => [code, state.name]).sort((a, b) => a[1].localeCompare(b[1]));
-const filter = { q: '', state: '', type: '', status: '', focus: '', sort: 'name' };
+const filter = { q: '', state: '', type: '', status: '', focus: '', sort: 'score' };
 // `raw` is the whole workspace; `data` is the selected app's view of it, where
 // each organization carries that app's status and history.
 let raw = { apps: [], organizations: [], entries: [], candidates: [], runs: [] };
@@ -52,6 +53,9 @@ const lastContact = id => data.entries.filter(entry => entry.org === id && entry
 const orgById = id => data.organizations.find(org => org.id === id);
 const appName = (id = appId) => raw.apps.find(item => item.id === id)?.name || '';
 const appLabel = () => escape(appName());
+const currentApp = () => raw.apps.find(item => item.id === appId);
+const scoreOf = org => scoreOrganization({ org, app: currentApp(), entries: data.entries, today: today() });
+const scoreBadge = result => `<span class="score ${scoreLevel(result.score)}" title="${escape(scoreSummary(result))}">${result.score}${result.override ? '*' : ''}</span>`;
 const appFocuses = () => raw.apps.find(item => item.id === appId)?.focuses || [];
 // Keep a value that was removed from the app's list selectable until it is changed.
 const focusOptions = current => [['', 'Not set'], ...appFocuses(), ...(current && !appFocuses().includes(current) ? [current] : [])];
@@ -120,7 +124,9 @@ function filteredOrganizations() {
     (!filter.type || org.type === filter.type) && (!filter.focus || org.focus === filter.focus) &&
     (!filter.status || org.status === filter.status) &&
     (!query || [org.name, org.city, org.state, org.summary].some(text => text.toLowerCase().includes(query))))
-    .sort((a, b) => filter.sort === 'contact' ? (lastContact(b.id) || '').localeCompare(lastContact(a.id) || '') : a.name.localeCompare(b.name));
+    .map(org => ({ ...org, score: scoreOf(org) }))
+    .sort((a, b) => filter.sort === 'contact' ? (lastContact(b.id) || '').localeCompare(lastContact(a.id) || '')
+      : filter.sort === 'score' ? b.score.score - a.score.score || a.name.localeCompare(b.name) : a.name.localeCompare(b.name));
 }
 
 const alsoIn = org => {
@@ -130,8 +136,8 @@ const alsoIn = org => {
 
 function directoryTable() {
   const rows = filteredOrganizations();
-  return rows.length ? `<div class="table-wrap"><table><thead><tr><th>Organization</th><th>Type</th>${appFocuses().length ? '<th>Focus</th>' : ''}<th>Status</th><th>Last contact</th></tr></thead><tbody>
-    ${rows.map(org => `<tr><td>${orgLink(org)}<small>${escape([org.city, org.state].filter(Boolean).join(', '))} · ${escape(org.scope)}${alsoIn(org)}</small></td><td>${escape(org.type)}</td>${appFocuses().length ? `<td>${escape(org.focus)}</td>` : ''}<td>${badge(statuses[org.status])}</td><td>${lastContact(org.id) || 'Never'}</td></tr>`).join('')}</tbody></table></div>` : empty(data.organizations.length ? 'No organizations match these filters.' : `Add an organization you're marketing ${appLabel()} to, import a CSV, or review candidates from Discovery.`);
+  return rows.length ? `<div class="table-wrap"><table><thead><tr><th>Organization</th><th title="Likelihood, 10 = most likely">Score</th><th>Type</th>${appFocuses().length ? '<th>Focus</th>' : ''}<th>Status</th><th>Last contact</th></tr></thead><tbody>
+    ${rows.map(org => `<tr><td>${orgLink(org)}<small>${escape([org.city, org.state].filter(Boolean).join(', '))} · ${escape(org.scope)}${alsoIn(org)}</small></td><td>${scoreBadge(org.score)}</td><td>${escape(org.type)}</td>${appFocuses().length ? `<td>${escape(org.focus)}</td>` : ''}<td>${badge(statuses[org.status])}</td><td>${lastContact(org.id) || 'Never'}</td></tr>`).join('')}</tbody></table></div>` : empty(data.organizations.length ? 'No organizations match these filters.' : `Add an organization you're marketing ${appLabel()} to, import a CSV, or review candidates from Discovery.`);
 }
 
 function directory() {
@@ -143,7 +149,7 @@ function directory() {
     <section class="panel directory"><div class="panel-head"><h2>Organizations</h2><div class="actions">${button('import', 'Import CSV')} ${button('export', 'Export CSV')}</div></div>
     <div class="filters">
       <label>Search<input data-filter="q" type="search" placeholder="Name, city, or program" value="${escape(filter.q)}"></label>
-      ${[['state','State',stateOptions], ['type','Type',types], ...(appFocuses().length ? [['focus','Focus',appFocuses()]] : []), ['status','Status',statusOptions], ['sort','Sort by',[['name','Name'],['contact','Last contact']]]].map(([key, label, items]) => `<label>${label}<select data-filter="${key}">${options(key === 'sort' ? items : [['','All'], ...items], filter[key])}</select></label>`).join('')}
+      ${[['state','State',stateOptions], ['type','Type',types], ...(appFocuses().length ? [['focus','Focus',appFocuses()]] : []), ['status','Status',statusOptions], ['sort','Sort by',[['score','Score'],['name','Name'],['contact','Last contact']]]].map(([key, label, items]) => `<label>${label}<select data-filter="${key}">${options(key === 'sort' ? items : [['','All'], ...items], filter[key])}</select></label>`).join('')}
     </div><div id="directory-table">${directoryTable()}</div></section>`;
 }
 
@@ -207,6 +213,7 @@ function profile(org) {
     button('edit-org', 'Edit profile') + (inApp ? button('log', 'Log interaction', 'class="primary"') : '')) +
     `<div class="app-chips" aria-label="Apps marketed to this organization">${chips}</div>
     ${inApp ? `<div class="profile-status"><label>Status in ${appLabel()}<select id="org-status">${options(statusOptions, org.status)}</select></label>${appFocuses().length ? `<label>Focus in ${appLabel()}<select id="org-focus">${options(focusOptions(org.focus), org.focus || '')}</select></label>` : ''}${button('remove-from-app', `Remove from ${appLabel()}`)}</div>`
+      + scorePanel(org)
       : `<section class="panel not-in-app"><p>You aren't marketing ${appLabel()} to ${escape(org.name)} yet.</p>${button('add-to-app', `Add to ${appLabel()}`, 'class="primary"')}</section>`}
     <div class="tabs" aria-label="Profile sections">${['Overview', ...tabs].map(label => button('section', label, `data-section="${label}" aria-pressed="${selectedSection === label}"`)).join('')}</div>
     <section class="panel"><div class="panel-head"><h2>${selectedSection}</h2>${section ? button('new-entry', 'Add ' + sectionLabels[section], `data-section="${section}" class="primary"`) : ''}</div>
@@ -214,6 +221,16 @@ function profile(org) {
         `<dl>${details.filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${['Website','Source'].includes(label) ? `<a href="${escape(value)}" target="_blank" rel="noopener noreferrer">${escape(value)}</a>` : escape(value)}</dd></div>`).join('')}</dl>
         ${org.summary ? `<p class="note">${escape(org.summary)}</p>` : ''}`}
     </section>`;
+}
+
+function scorePanel(org) {
+  const result = scoreOf(org);
+  const items = result.parts.map(part => `<div><h3>${part.name} <span>${part.items.reduce((sum, item) => sum + item.points, 0)}/${part.items.reduce((sum, item) => sum + item.max, 0)}</span></h3><ul>${part.items.map(item =>
+    `<li class="${item.points ? 'earned' : ''}">${item.points ? '✓' : '○'} ${escape(item.label)}${item.max > 1 ? ` (${item.max} pts)` : ''}</li>`).join('')}</ul></div>`).join('');
+  return `<section class="panel score-panel"><div class="panel-head"><div><h2>Likelihood ${scoreBadge(result)} <small>out of 10</small></h2>
+    <p>${result.override ? `Set by hand${result.override.reason ? ': ' + escape(result.override.reason) : ''}. Calculated score: ${result.computed}.` : result.note ? escape(result.note) + '.' : `How likely ${escape(org.name)} is to take up ${appLabel()}, from fit, reachability, and momentum.`}</p></div>
+    <div class="actions">${button('override-score', result.override ? 'Change score' : 'Adjust score')}${result.override ? button('clear-override', 'Use calculated score') : ''}</div></div>
+    <div class="score-parts">${items}</div></section>`;
 }
 
 function tasksPage() {
@@ -522,6 +539,19 @@ app.addEventListener('click', async event => {
       case 'section': selectedSection = section; render(); break;
       case 'discovery-settings': discoverySettings(raw.apps.find(item => item.id === appId)); break;
       case 'new-org': editOrg(); break;
+      case 'override-score': {
+        const current = scoreOf(org);
+        edit('Adjust score', `<p class="wide">Set ${escape(org.name)}'s ${appLabel()} score by hand when you know something the calculation doesn't. The calculated score is ${current.computed}.</p>` +
+          textField('score', 'Score (1–10)', current.override?.score ?? current.computed, 'number', true) + textField('reason', 'Reason', current.override?.reason),
+          async values => {
+            await request(`/organizations/${org.id}/campaigns/${appId}`, 'PUT', { override: { score: Number(values.score), reason: values.reason } });
+          }, 'Save score');
+        break;
+      }
+      case 'clear-override':
+        await request(`/organizations/${org.id}/campaigns/${appId}`, 'PUT', { override: null });
+        await refresh();
+        break;
       case 'add-to-app':
         await request(`/organizations/${selectedId}/campaigns/${appId}`, 'PUT', { status: 'unreached' });
         await refresh();
@@ -547,7 +577,7 @@ app.addEventListener('click', async event => {
           await request(`/organizations/${entry.org}/${entry.section}/${entry.id}`, 'DELETE');
         }, 'Remove');
         break;
-      case 'export': downloadCsv(`${appId}-organizations.csv`, csvFields, filteredOrganizations()); break;
+      case 'export': downloadCsv(`${appId}-organizations.csv`, [...csvFields, 'score'], filteredOrganizations().map(org => ({ ...org, score: org.score.score }))); break;
       case 'export-report': downloadCsv(`${appId}-outreach-by-state.csv`, ['state','organizations','partners','interactions','openTasks'], reportRows()); break;
       case 'export-signups': downloadCsv(`${appId}-signups.csv`, ['organization','name','email','interest','status'], getEntries('signups').map(item => ({ ...item, organization: orgById(item.org).name }))); break;
       case 'import':
@@ -597,11 +627,21 @@ function manageApps() {
     <div class="entries">${raw.apps.map(item => {
       const count = raw.organizations.filter(org => org.campaigns[item.id]).length;
       return `<article><div><h3>${escape(item.name)}</h3><p>${count} organization${count === 1 ? '' : 's'}</p></div>
-        <div class="actions">${button('app-focus', 'Focus', `data-value="${escape(item.id)}"`)}${button('app-discovery', 'Discovery', `data-value="${escape(item.id)}"`)}${button('rename-app', 'Rename', `data-value="${escape(item.id)}"`)}${button('delete-app', 'Delete', `data-value="${escape(item.id)}"${raw.apps.length === 1 ? ' disabled title="Keep at least one app"' : ''}`)}</div></article>`;
+        <div class="actions">${button('app-scoring', 'Scoring', `data-value="${escape(item.id)}"`)}${button('app-focus', 'Focus', `data-value="${escape(item.id)}"`)}${button('app-discovery', 'Discovery', `data-value="${escape(item.id)}"`)}${button('rename-app', 'Rename', `data-value="${escape(item.id)}"`)}${button('delete-app', 'Delete', `data-value="${escape(item.id)}"${raw.apps.length === 1 ? ' disabled title="Keep at least one app"' : ''}`)}</div></article>`;
     }).join('')}</div>
     <div class="actions end">${button('add-app', 'Add app', 'class="primary"')}</div>`;
   dialog.setAttribute('aria-label', 'Manage apps');
   dialog.showModal();
+}
+
+function scoringSettings(item) {
+  edit(`${escape(item.name)} scoring`,
+    `<p class="wide">Organizations of these types get 2 fit points in ${escape(item.name)}'s score. Fit also counts a focus from ${escape(item.name)}'s list and a mention of its discovery keywords.</p>` +
+    types.map(type => `<label class="inline"><input type="checkbox" name="type-${type}"${item.targetTypes?.includes(type) ? ' checked' : ''}> ${type}</label>`).join(''),
+    async values => {
+      await request('/apps/' + item.id, 'PUT', { targetTypes: types.filter(type => values['type-' + type] === 'on') });
+      return manageApps;
+    }, 'Save');
 }
 
 function focusSettings(item) {
@@ -642,6 +682,7 @@ dialog.addEventListener('click', event => {
   if (control?.dataset.action === 'rename-app') renameApp(item);
   if (control?.dataset.action === 'app-discovery') discoverySettings(item, manageApps);
   if (control?.dataset.action === 'app-focus') focusSettings(item);
+  if (control?.dataset.action === 'app-scoring') scoringSettings(item);
   if (control?.dataset.action === 'delete-app') deleteApp(item);
   if (control?.dataset.action === 'add-app') document.querySelector('#app-switch [data-action=add-app]').click();
 });

@@ -15,7 +15,7 @@ try {
     assert.ok(response.ok, await response.clone().text());
     return response.json();
   }
-  const org = await json('/api/organizations', 'POST', { name: 'Smoke Test', type: 'Church', focus: 'Both', scope: 'Local', state: 'NC', app: 'steward', status: 'partnering' });
+  const org = await json('/api/organizations', 'POST', { name: 'Smoke Test', type: 'Church', focus: 'Fatherhood', scope: 'Local', state: 'NC', app: 'steward', status: 'partnering' });
   const task = await json('/api/organizations/' + org.id + '/tasks', 'POST', { title: 'Call back', priority: 'medium', status: 'open', app: 'steward' });
   await json('/api/organizations/' + org.id + '/tasks/' + task.id, 'PUT', { status: 'completed' });
   const snapshot = await json('/api');

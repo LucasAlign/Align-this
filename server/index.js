@@ -35,6 +35,7 @@ const assets = new Map([
   ['/map.js', ['src/map.js', 'text/javascript; charset=utf-8']],
   ['/csv.js', ['src/csv.js', 'text/javascript; charset=utf-8']],
   ['/fireworks.js', ['src/fireworks.js', 'text/javascript; charset=utf-8']],
+  ['/score.js', ['src/score.js', 'text/javascript; charset=utf-8']],
   ['/us-states.json', ['public/us-states.json', 'application/json']],
 ]);
 

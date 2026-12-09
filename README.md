@@ -30,6 +30,18 @@ Align-this tracks marketing outreach for several apps: Steward, Wraparound, and 
 - Each app has its own **focus** options, set with **⋯ → Focus**. Each organization has a separate focus value in each app, shown in that app's directory, filters, and profile. Wraparound starts with Foster care, Adoption, and Both. Other apps start with no options, which hides the field until you add some.
 - Organizations and entries created before apps existed were moved to Wraparound, along with their focus.
 
+## Likelihood score
+
+Each organization gets a 1–10 score in each app (10 = most likely to take it up). The directory sorts by it, and a profile shows how it was earned:
+
+- **Fit (4):** the organization's type is one the app targets (2), it has a focus from the app's list (1), and its name or details mention one of the app's discovery keywords (1).
+- **Reachability (3):** it has a staff contact (1), an email or phone (1), and a website (1).
+- **Momentum (3):** it has an interaction in the last 90 days (1), an open follow-up task (1), and the status Potential (1).
+
+Partners score 10, and **Unable to sign** is capped at 2. Use **Adjust score** on a profile to set a score by hand with a reason (shown with \*), and **Use calculated score** to undo it. Set each app's target types with **⋯ → Scoring**.
+
+Steward (Christian men's ministries), Wraparound (churches and nonprofits building care communities around foster and adoptive families), and SBRA collab (small businesses, and the chambers and groups that serve them) start with focus options, discovery searches, and target types that fit them. An app's own settings are kept if you've already changed them.
+
 ## Outreach
 
 - Use the directory to add organizations, search and filter, or import and export CSVs. CSV import adds organizations to the selected app and accepts up to 1,000 records with columns `name,type,scope,state` plus optional fields such as `focus,city,website,status,summary` (focus must be one of the selected app's options). Import is all-or-nothing.
