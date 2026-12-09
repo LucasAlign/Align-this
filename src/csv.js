@@ -1,4 +1,4 @@
-export const csvFields = ['name', 'type', 'focus', 'scope', 'state', 'city', 'address', 'website', 'email', 'phone', 'status', 'summary'];
+export const csvFields = ['name', 'type', 'focus', 'scope', 'state', 'city', 'address', 'website', 'email', 'phone', 'status', 'summary', 'source'];
 
 export function parseCsv(text) {
   const rows = [];
