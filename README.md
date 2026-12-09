@@ -71,7 +71,7 @@ Results are deduplicated by website domain within each app and saved with source
 
 ## Shared deployment
 
-For access beyond the local machine, configure `ALIGN_USER` and `ALIGN_PASSWORD` (browsers get a sign-in page; scripts can use HTTP Basic auth), set `HOST` as required, and put the service behind an HTTPS reverse proxy. Set `ALIGN_DATABASE` to a file on a persistent volume. The application uses one shared workspace login.
+For access beyond the local machine, configure `ALIGN_USER` and `ALIGN_PASSWORD` (browsers get a sign-in page; scripts can use HTTP Basic auth), set `HOST` as required, and put the service behind an HTTPS reverse proxy. Set `ALIGN_DATABASE` to a file on a persistent volume. The owner signs in with these; everyone else signs in with their own invited account (see Team).
 
 ## Verification and source
 
