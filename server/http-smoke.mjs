@@ -7,8 +7,9 @@ const child = spawn(process.execPath, ['server/index.js'], {
   stdio: ['ignore', 'pipe', 'inherit'],
 });
 try {
-  const [output] = await once(child.stdout, 'data');
-  const base = output.toString().match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+  let output = '';
+  while (!/listening on/.test(output)) output += (await once(child.stdout, 'data'))[0];
+  const base = output.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
   assert.ok(base, 'The server should announce its bound port.');
   const ownerAuth = { Authorization: 'Basic ' + Buffer.from('owner:smoke-password').toString('base64') };
   async function json(path, method = 'GET', body, auth = ownerAuth) {

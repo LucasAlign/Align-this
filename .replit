@@ -1,7 +1,7 @@
 # Replit workspace config: press Run to start the preview.
 # Before the first run, add ALIGN_USER and ALIGN_PASSWORD under Tools > Secrets.
 # The server refuses to bind to 0.0.0.0 without them.
-run = "node --env-file-if-exists=.env server/index.js"
+run = "npm install --no-audit --no-fund --loglevel=error && npm start"
 entrypoint = "server/index.js"
 
 # Newer Replit workspaces start the Run button through a workflow, not the run key above.
@@ -14,7 +14,7 @@ mode = "sequential"
 
 [[workflows.workflow.tasks]]
 task = "shell.exec"
-args = "node --env-file-if-exists=.env server/index.js"
+args = "npm install --no-audit --no-fund --loglevel=error && npm start"
 waitForPort = 3000
 
 [nix]
@@ -30,3 +30,8 @@ ALIGN_FRAME_ANCESTORS = "https://replit.com https://*.replit.com https://*.repli
 [[ports]]
 localPort = 3000
 externalPort = 80
+
+[deployment]
+deploymentTarget = "cloudrun"
+build = "npm install --omit=dev --no-audit --no-fund"
+run = "npm start"

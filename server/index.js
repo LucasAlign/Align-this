@@ -4,10 +4,12 @@ import { mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { openStore } from './store.js';
+import { openMirror } from './postgres.js';
 import { openAccounts, INVITE_DAYS, MIN_PASSWORD } from './accounts.js';
 import { scheduleDiscovery } from './discovery.js';
 
-const host = process.env.HOST || '127.0.0.1';
+// A published Replit app must listen on all interfaces.
+const host = process.env.HOST || (process.env.REPLIT_DEPLOYMENT ? '0.0.0.0' : '127.0.0.1');
 const user = process.env.ALIGN_USER?.trim() || '';
 const password = process.env.ALIGN_PASSWORD?.trim() || '';
 const credentials = user && password ? Buffer.from(`${user}:${password}`).toString('base64') : '';
@@ -23,9 +25,21 @@ const discoveryEnabled = useSwan || Boolean(process.env.BRAVE_SEARCH_API_KEY);
 const hour = Number(process.env.DISCOVERY_HOUR ?? 6);
 if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw new Error('DISCOVERY_HOUR must be 0–23.');
 const filename = process.env.ALIGN_DATABASE === ':memory:' ? ':memory:' : resolve(process.env.ALIGN_DATABASE || 'data/align.sqlite');
-if (filename !== ':memory:') mkdirSync(dirname(filename), { recursive: true });
-const store = openStore(filename);
+// With DATABASE_URL (Replit's PostgreSQL, for example) the workspace lives in
+// PostgreSQL; otherwise in the SQLite file. See server/postgres.js.
+const databaseUrl = process.env.DATABASE_URL?.trim();
+let mirror = null;
+if (databaseUrl) {
+  const { default: pg } = await import('pg');
+  const pool = new pg.Pool({ connectionString: databaseUrl, max: 3, idleTimeoutMillis: 30_000 });
+  pool.on('error', error => console.error(`PostgreSQL connection error: ${error.message}`));
+  mirror = await openMirror({ pool, seedFile: filename });
+} else if (filename !== ':memory:') {
+  mkdirSync(dirname(filename), { recursive: true });
+}
+const store = openStore(mirror ? mirror.db : filename);
 const accounts = openAccounts(store.db);
+if (mirror) await mirror.flush();
 const frameAncestors = process.env.ALIGN_FRAME_ANCESTORS?.trim() || "'none'";
 if (/[;,\r\n]/.test(frameAncestors)) throw new Error('ALIGN_FRAME_ANCESTORS must be a space-separated source list.');
 const digest = value => createHash('sha256').update(value).digest();
@@ -106,6 +120,14 @@ const invitePage = (member, token, error = '') => member
 <p>Invite links work once and expire after ${INVITE_DAYS} days. Ask the workspace owner to send you a new one.</p><a class="button" href="/">Go to sign in</a></div>`);
 
 const server = createServer(async (request, response) => {
+  if (mirror) {
+    // Save this request's changes to PostgreSQL before answering it.
+    const end = response.end.bind(response);
+    response.end = (...args) => {
+      mirror.flush().catch(() => {}).finally(() => end(...args));
+      return response;
+    };
+  }
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Content-Security-Policy', `default-src 'self'; frame-ancestors ${frameAncestors}; base-uri 'none'; form-action 'self'`);
@@ -233,5 +255,13 @@ server.listen(Number(process.env.PORT || 3000), host, () => {
   console.log(`Align-this listening on http://${host}:${server.address().port}`);
   console.log(credentials ? `Sign-in required: owner username "${user}", ${accounts.list().filter(item => item.status === 'active').length} team member(s) with passwords.` : 'Sign-in disabled (local only).');
 });
+
+// Save anything still queued before the process stops (a redeploy, for example).
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.once(signal, async () => {
+    if (mirror?.pending()) await mirror.flush().catch(() => {});
+    process.exit(0);
+  });
+}
 
 scheduleDiscovery(store, process.env.BRAVE_SEARCH_API_KEY, hour, useSwan);
