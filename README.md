@@ -44,7 +44,7 @@ Steward (Christian men's ministries), Wraparound (churches and nonprofits buildi
 
 ## Outreach
 
-- Use the directory to add organizations, search and filter, or import and export CSVs. CSV import adds organizations to the selected app and accepts up to 1,000 records with columns `name,type,scope,state` plus optional fields such as `focus,city,website,status,summary` (focus must be one of the selected app's options). Import is all-or-nothing.
+- Use the directory to add organizations, search and filter, or import and export CSVs. CSV import adds organizations to the selected app and accepts up to 1,000 records with columns `name,type,scope,state` plus optional fields such as `focus,city,website,status,summary` (focus must be one of the selected app's options). Optional `contactName,contactRole,contactEmail,contactPhone` columns add a staff contact, and `task` adds an open follow-up task in the selected app. Import is all-or-nothing.
 - Use an organization profile to manage contacts, notes, interactions, signups, and assigned tasks. Interaction notes can suggest a follow-up for the user to review.
 - Move an organization to **Partnering** to see it on the map. The map celebrates with fireworks over its state, the next time the map is on screen if you made the change from a profile. Imports that add more than three partners at once are not celebrated, and fireworks are skipped when the system asks for reduced motion. Click a state to filter the directory. Map history uses the last recorded status and state for each day.
 - Use Follow-ups for open and overdue tasks, Signups for intake follow-up, and Reports for state totals and CSV export. Add signups from an organization profile.

@@ -352,3 +352,20 @@ test('PostgreSQL mirror records changed rows and writes them in order', async ()
   assert.deepEqual(queries.filter(sql => typeof sql === 'string').map(sql => sql.split(' ').slice(0, 3).join(' ')), ['BEGIN', 'DELETE FROM "organizations"', 'COMMIT']);
   mirror.close();
 });
+
+test('imports a staff contact and an open task so a researched prospect scores 8', async () => {
+  const { scoreOrganization } = await import('../src/score.js');
+  const store = openStore(':memory:');
+  const rows = parseCsv(`name,type,focus,scope,state,city,website,email,summary,contactName,contactRole,contactEmail,contactPhone,task
+"Iron Men Ministry",Nonprofit,Men's ministry,Local,TX,Austin,https://iron.example/,office@iron.example,Men's ministry for fathers,Sam Cole,Director,sam@iron.example,512-555-0100,Initial outreach`);
+  const [org] = store.importOrganizations(rows, 'steward');
+  const snapshot = store.snapshot();
+  assert.deepEqual(snapshot.entries.map(item => [item.section, item.name || item.title]).sort(), [['contacts', 'Sam Cole'], ['tasks', 'Initial outreach']]);
+  const app = snapshot.apps.find(item => item.id === 'steward');
+  const view = { ...snapshot.organizations[0], ...snapshot.organizations[0].campaigns.steward };
+  assert.equal(scoreOrganization({ org: view, app, entries: snapshot.entries, today: today() }).score, 8);
+  assert.equal(snapshot.entries.find(item => item.section === 'tasks').app, 'steward');
+  // Adding the same organization to another app doesn't repeat its contact.
+  store.importOrganizations(rows.map(row => ({ ...row, focus: '', task: '' })), 'wraparound');
+  assert.equal(store.snapshot().entries.filter(item => item.org === org.id && item.section === 'contacts').length, 1);
+});

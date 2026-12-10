@@ -359,7 +359,16 @@ export function openStore(filename) {
     deleteApp: (id, input) => transaction(() => deleteApp(id, input)),
     entry,
     deleteEntry: (org, section, id) => db.prepare('DELETE FROM entries WHERE org=? AND section=? AND id=?').run(org, section, id),
-    importOrganizations: (rows, appId) => transaction(() => rows.map(row => organization({ ...row, app: appId }))),
+    // A row may also name a staff contact (contactName, contactRole,
+    // contactEmail, contactPhone) and an open follow-up task (task) for the app.
+    importOrganizations: (rows, appId) => transaction(() => rows.map(row => {
+      const org = organization({ ...row, app: appId });
+      const contact = { name: row.contactName, role: row.contactRole, email: row.contactEmail, phone: row.contactPhone };
+      const known = list('entries').some(item => item.org === org.id && item.section === 'contacts' && normalize(item.name) === normalize(clean(contact.name)));
+      if (clean(contact.name) && !known) entry(org.id, 'contacts', contact);
+      if (clean(row.task)) entry(org.id, 'tasks', { title: row.task, priority: 'medium', status: 'open', app: appId });
+      return org;
+    })),
     resolveCandidate: (id, action, input) => transaction(() => {
       const candidate = read('candidates', id);
       if (!candidate || candidate.status !== 'pending') throw new Error('Candidate already reviewed.');

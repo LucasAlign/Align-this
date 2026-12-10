@@ -582,7 +582,7 @@ app.addEventListener('click', async event => {
       case 'export-report': downloadCsv(`${appId}-outreach-by-state.csv`, ['state','organizations','partners','interactions','openTasks'], reportRows()); break;
       case 'export-signups': downloadCsv(`${appId}-signups.csv`, ['organization','name','email','interest','status'], getEntries('signups').map(item => ({ ...item, organization: orgById(item.org).name }))); break;
       case 'import':
-        edit('Import organizations', `<p class="wide">Organizations are added to ${appLabel()}. Use a CSV with columns name, type, scope, and state, plus an optional focus column${appFocuses().length ? ` using ${escape(appFocuses().join(', '))}` : ''}. Use two-letter state codes and the same type and scope values as the organization form.</p><label class="wide">CSV file<input name="file" type="file" accept=".csv,text/csv" required></label>`, async ({ file }) => {
+        edit('Import organizations', `<p class="wide">Organizations are added to ${appLabel()}. Use a CSV with columns name, type, scope, and state, plus an optional focus column${appFocuses().length ? ` using ${escape(appFocuses().join(', '))}` : ''}. Optional columns contactName, contactRole, contactEmail, and contactPhone add a staff contact, and task adds an open follow-up task. Use two-letter state codes and the same type and scope values as the organization form.</p><label class="wide">CSV file<input name="file" type="file" accept=".csv,text/csv" required></label>`, async ({ file }) => {
           if (file.size > 1_000_000) throw new Error('Choose a file smaller than 1 MB.');
           const rows = parseCsv(await file.text());
           if (!rows.length) throw new Error('The file contains no organizations.');
