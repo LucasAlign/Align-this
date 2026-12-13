@@ -3,6 +3,7 @@
 # The server refuses to bind to 0.0.0.0 without them.
 run = "npm install --no-audit --no-fund --loglevel=error && npm start"
 entrypoint = "server/index.js"
+modules = ["python-base-3.13"]
 
 # Newer Replit workspaces start the Run button through a workflow, not the run key above.
 [workflows]
