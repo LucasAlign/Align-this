@@ -361,14 +361,35 @@ export function openStore(filename) {
     deleteEntry: (org, section, id) => db.prepare('DELETE FROM entries WHERE org=? AND section=? AND id=?').run(org, section, id),
     // A row may also name a staff contact (contactName, contactRole,
     // contactEmail, contactPhone) and an open follow-up task (task) for the app.
-    importOrganizations: (rows, appId) => transaction(() => rows.map(row => {
-      const org = organization({ ...row, app: appId });
-      const contact = { name: row.contactName, role: row.contactRole, email: row.contactEmail, phone: row.contactPhone };
-      const known = list('entries').some(item => item.org === org.id && item.section === 'contacts' && normalize(item.name) === normalize(clean(contact.name)));
-      if (clean(contact.name) && !known) entry(org.id, 'contacts', contact);
-      if (clean(row.task)) entry(org.id, 'tasks', { title: row.task, priority: 'medium', status: 'open', app: appId });
-      return org;
-    })),
+    importOrganizations: (rows, appId) => transaction(() => {
+      const isProspectList = rows.length > 0 && rows.every(row =>
+        ['confirmed', 'updated', 'unverified', 'drop'].includes(row?.verification));
+      const imported = [];
+      for (const row of rows) {
+        if (isProspectList && row.verification === 'drop') continue;
+        if (isProspectList && list('organizations').some(item => item.campaigns[appId] &&
+          normalize(item.name) === normalize(clean(row.name, 200)) &&
+          item.state === clean(row.state, 2).toUpperCase() &&
+          (!item.city || !row.city || normalize(item.city) === normalize(clean(row.city, 120))))) continue;
+
+        const org = organization({ ...row, app: appId });
+        imported.push(org);
+        if (isProspectList) {
+          const sources = clean(row.verifiedSources);
+          const note = [clean(row.notes), sources && `Sources: ${sources}`].filter(Boolean).join('\n');
+          if (note) entry(org.id, 'notes', { text: note, app: appId });
+          if (!['confirmed', 'updated'].includes(row.verification) || !clean(row.contactName)) continue;
+        }
+        const contact = { name: row.contactName, role: row.contactRole, email: row.contactEmail, phone: row.contactPhone };
+        const known = list('entries').some(item => item.org === org.id && item.section === 'contacts' && normalize(item.name) === normalize(clean(contact.name)));
+        if (clean(contact.name) && !known) entry(org.id, 'contacts', contact);
+        const reachable = org.website && [org.email, org.phone, contact.email, contact.phone].some(value => clean(value));
+        if (clean(row.task) && (!isProspectList || reachable)) {
+          entry(org.id, 'tasks', { title: row.task, priority: 'medium', status: 'open', app: appId });
+        }
+      }
+      return imported;
+    }),
     resolveCandidate: (id, action, input) => transaction(() => {
       const candidate = read('candidates', id);
       if (!candidate || candidate.status !== 'pending') throw new Error('Candidate already reviewed.');

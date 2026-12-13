@@ -1,6 +1,7 @@
 export const csvFields = ['name', 'type', 'focus', 'scope', 'state', 'city', 'address', 'website', 'email', 'phone', 'status', 'summary', 'source'];
 // Import-only columns: a staff contact and an open follow-up task.
 export const importFields = [...csvFields, 'contactName', 'contactRole', 'contactEmail', 'contactPhone', 'task'];
+const verificationFields = ['verification', 'verifiedSources', 'notes'];
 
 export function parseCsv(text) {
   const rows = [];
@@ -26,7 +27,9 @@ export function parseCsv(text) {
   if (field || row.length) rows.push([...row, field.replace(/\r$/, '')]);
   const header = rows.shift()?.map(value => value.trim()) || [];
   if (!['name', 'type', 'scope', 'state'].every(key => header.includes(key))) throw new Error('CSV requires name, type, scope, and state columns.');
-  return rows.filter(values => values.some(Boolean)).map(values => Object.fromEntries(header.filter(key => importFields.includes(key)).map(key => [key, values[header.indexOf(key)] || ''])));
+  const fields = header.includes('verification') ? [...importFields, ...verificationFields] : importFields;
+  const columns = header.filter(key => fields.includes(key));
+  return rows.filter(values => values.some(Boolean)).map(values => Object.fromEntries(columns.map(key => [key, values[header.indexOf(key)] || ''])));
 }
 
 export function downloadCsv(filename, fields, rows) {
