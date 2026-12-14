@@ -32,8 +32,7 @@ localPort = 3000
 externalPort = 80
 
 [deployment]
-# Reserved VM: one always-on copy. Autoscale ("cloudrun") runs several copies that
-# do not see each other's changes until they restart.
-deploymentTarget = "gce"
+# Autoscale: several copies can run at once; they share PostgreSQL (DATABASE_URL).
+deploymentTarget = "cloudrun"
 build = "npm install --omit=dev --no-audit --no-fund"
 run = "npm start"

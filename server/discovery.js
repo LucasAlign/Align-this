@@ -84,7 +84,7 @@ export async function runDiscovery(store, { day, apiKey, useSwan, search = disco
   }
 }
 
-export function scheduleDiscovery(store, apiKey, hour = 6, useSwan = false) {
+export function scheduleDiscovery(store, apiKey, hour = 6, useSwan = false, sync = async () => {}) {
   if (!apiKey && !useSwan) return;
   let running = false;
   async function tick() {
@@ -92,6 +92,7 @@ export function scheduleDiscovery(store, apiKey, hour = 6, useSwan = false) {
     if (localHour < hour || running) return;
     running = true;
     try {
+      await sync();
       await runDiscovery(store, { day: today(), apiKey, useSwan });
     } finally {
       running = false;

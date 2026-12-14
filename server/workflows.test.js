@@ -338,7 +338,7 @@ test('PostgreSQL mirror records changed rows and writes them in order', async ()
     queries.push(sql);
     return { rows: /count\(\*\)/.test(sql) ? [{ n: 0 }] : [] };
   };
-  const pool = { query: async sql => fake(sql), connect: async () => ({ query: async (sql, params) => { fake(sql); queries.push(params); return { rows: [] }; }, release() {} }) };
+  const pool = { query: async sql => fake(sql), connect: async () => ({ query: async (sql, params) => { fake(sql); queries.push(params); return { rows: /RETURNING/.test(sql) ? [{ version: '1' }] : [] }; }, release() {} }) };
   const mirror = await openMirror({ pool, log: () => {} });
   const store = openStore(mirror.db);
   await mirror.flush();
@@ -349,28 +349,28 @@ test('PostgreSQL mirror records changed rows and writes them in order', async ()
   store.removeCampaign(org.id, 'steward');
   assert.equal(mirror.pending(), 1, 'Several changes to one row are sent once.');
   await mirror.flush();
-  assert.deepEqual(queries.filter(sql => typeof sql === 'string').map(sql => sql.split(' ').slice(0, 3).join(' ')), ['BEGIN', 'DELETE FROM "organizations"', 'COMMIT']);
+  assert.deepEqual(queries.filter(sql => typeof sql === 'string').map(sql => sql.split(' ').slice(0, 3).join(' ')), ['BEGIN', 'DELETE FROM "organizations"', 'UPDATE "_versions" SET', 'COMMIT']);
   mirror.close();
 });
 
-test('servers sharing PostgreSQL see each other\'s invites, passwords and sign-ins', async () => {
+test('servers sharing PostgreSQL see each other\'s invites, passwords, sign-ins and work', async () => {
   const { openMirror } = await import('./postgres.js');
   const { openAccounts } = await import('./accounts.js');
   // A stand-in for PostgreSQL: one SQLite database shared by two servers, as on Replit Autoscale.
   const shared = new DatabaseSync(':memory:');
   const run = (sql, params = []) => {
     const statement = shared.prepare(sql.replace(/\$(\d+)/g, '?$1'));
-    if (/^\s*SELECT/i.test(sql)) return { rows: statement.all(...params) };
+    if (/^\s*SELECT|RETURNING/i.test(sql)) return { rows: statement.all(...params) };
     statement.run(...params);
     return { rows: [] };
   };
   const pool = { query: async (sql, params) => run(sql, params), connect: async () => ({ query: async (sql, params) => run(sql, params), release() {} }) };
   const boot = async () => {
     const mirror = await openMirror({ pool, log: () => {} });
-    openStore(mirror.db);
+    const store = openStore(mirror.db);
     const accounts = openAccounts(mirror.db);
     await mirror.flush();
-    return { mirror, accounts, reload: () => mirror.reload(['users', 'sessions']) };
+    return { mirror, store, accounts, reload: () => mirror.sync() };
   };
   const a = await boot();
   const b = await boot();
@@ -391,6 +391,12 @@ test('servers sharing PostgreSQL see each other\'s invites, passwords and sign-i
   await b.reload();
   assert.ok(b.accounts.session(session), 'A sign-in on one server is valid on the other.');
   assert.equal(b.mirror.pending(), 0, 'Reloading is not itself a change to save.');
+  assert.equal(await b.reload(), 0, 'Nothing is reloaded when no other server has written.');
+  const org = b.store.organization({ name: 'Shared Church', type: 'Church', scope: 'Local', state: 'PA', app: 'steward' });
+  await b.mirror.flush();
+  assert.equal(await b.reload(), 0, 'A server does not reload its own writes.');
+  await a.reload();
+  assert.ok(a.store.snapshot().organizations.some(item => item.id === org.id), 'Workspace changes reach the other server.');
   a.accounts.invite({ name: 'Pat', email: 'pat@example.com' });
   await a.reload();
   assert.ok(a.accounts.list().some(item => item.name === 'Pat'), 'Changes not yet saved survive a reload.');

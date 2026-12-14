@@ -128,8 +128,8 @@ const server = createServer(async (request, response) => {
       mirror.flush().catch(() => {}).finally(() => end(...args));
       return response;
     };
-    // Sign-ins, passwords and invite links may have been saved by another copy of the server.
-    await mirror.reload(['users', 'sessions']).catch(error => console.error(`Could not read accounts from PostgreSQL: ${error.message}`));
+    // Another copy of the server (Replit Autoscale runs several) may have saved changes.
+    await mirror.sync().catch(error => console.error(`Could not read changes from PostgreSQL: ${error.message}`));
   }
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -267,4 +267,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
   });
 }
 
-scheduleDiscovery(store, process.env.BRAVE_SEARCH_API_KEY, hour, useSwan);
+scheduleDiscovery(store, process.env.BRAVE_SEARCH_API_KEY, hour, useSwan, async () => {
+  // Check what other copies saved first, so two copies don't run the same day's discovery.
+  if (mirror) await mirror.sync();
+});

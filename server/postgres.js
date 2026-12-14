@@ -14,8 +14,10 @@ import { createAccountTables } from './accounts.js';
 //   3. flush() writes those rows to PostgreSQL in one transaction. The server
 //      flushes before answering each request, and every few seconds for
 //      background work such as discovery. Failed writes stay queued and retry.
-// Run one server per database: a second server would not see the first one's
-// changes until it restarts.
+//   4. Several servers can share the database (Replit Autoscale runs several).
+//      Each write also bumps a per-table counter in `_versions`; before each
+//      request sync() compares the counters with the ones this server last
+//      saw and reloads only the tables another server has changed.
 
 const quote = name => `"${name.replace(/"/g, '""')}"`;
 // Parents first, so entries can reference organizations while loading.
@@ -60,6 +62,11 @@ export async function openMirror({ pool, seedFile, log = console.log }) {
   for (const table of tables) {
     await pool.query(`CREATE TABLE IF NOT EXISTS ${quote(table.name)} (${table.columns.map(column => `${quote(column)} TEXT`).join(', ')}, PRIMARY KEY (${quote(table.key)}))`);
   }
+  await pool.query('CREATE TABLE IF NOT EXISTS "_versions" (tbl TEXT PRIMARY KEY, version BIGINT NOT NULL DEFAULT 0)');
+  for (const table of tables) await pool.query('INSERT INTO "_versions" (tbl, version) VALUES ($1, 0) ON CONFLICT (tbl) DO NOTHING', [table.name]);
+  // Read the counters before the rows: if they move in between, the next sync() reloads again, which is harmless.
+  const readVersions = async () => new Map((await pool.query('SELECT tbl, version FROM "_versions"')).rows.map(row => [row.tbl, Number(row.version)]));
+  const seen = await readVersions();
   let total = 0;
   for (const table of tables) total += Number((await pool.query(`SELECT count(*) AS n FROM ${quote(table.name)}`)).rows[0].n);
 
@@ -106,7 +113,14 @@ export async function openMirror({ pool, seedFile, log = console.log }) {
           await client.query(`DELETE FROM ${quote(table.name)} WHERE ${quote(table.key)} = $1`, [change.key]);
         }
       }
+      const bumped = [];
+      for (const name of new Set(work.map(item => item.table.name))) {
+        const { rows } = await client.query('UPDATE "_versions" SET version = version + 1 WHERE tbl = $1 RETURNING version', [name]);
+        bumped.push([name, Number(rows[0].version)]);
+      }
       await client.query('COMMIT');
+      // Only our own bump: we're up to date. More than that: another server wrote too, so sync() reloads.
+      for (const [name, version] of bumped) if (version === (seen.get(name) ?? 0) + 1) seen.set(name, version);
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {});
       throw error;
@@ -119,22 +133,25 @@ export async function openMirror({ pool, seedFile, log = console.log }) {
     return work.length;
   }
 
-  // Reload tables from PostgreSQL so this server sees what other servers saved
-  // (Replit Autoscale runs several). Rows with changes not yet saved here are kept.
-  async function reload(names) {
+  // Reload the tables other servers have changed since this one last looked.
+  // Rows with changes not yet saved here are kept.
+  async function sync() {
+    const versions = await readVersions();
+    const stale = tables.filter(table => versions.get(table.name) !== seen.get(table.name));
+    if (!stale.length) return 0;
     const fresh = [];
-    for (const name of names) fresh.push([byName.get(name), (await pool.query(`SELECT * FROM ${quote(name)}`)).rows]);
-    // From here on nothing awaits, so no other request runs in between.
+    for (const table of stale) fresh.push([table, (await pool.query(`SELECT * FROM ${quote(table.name)}`)).rows]);
+    // From here on nothing awaits, so no request runs in between.
     const last = db.prepare('SELECT coalesce(max(seq), 0) AS n FROM _changes').get().n;
     db.exec('BEGIN');
     try {
       for (const [table, rows] of fresh) {
-        const pending = new Set(db.prepare('SELECT key FROM _changes WHERE tbl = ?').all(table.name).map(row => row.key));
+        const pending = new Set(db.prepare('SELECT key FROM _changes WHERE tbl = ?').all(table.name).map(row => String(row.key)));
         const remove = db.prepare(`DELETE FROM ${quote(table.name)} WHERE ${quote(table.key)} = ?`);
         for (const { key } of db.prepare(`SELECT ${quote(table.key)} AS key FROM ${quote(table.name)}`).all()) {
-          if (!pending.has(key)) remove.run(key);
+          if (!pending.has(String(key))) remove.run(key);
         }
-        insertRows(db, table, rows.filter(row => !pending.has(row[table.key])));
+        insertRows(db, table, rows.filter(row => !pending.has(String(row[table.key]))));
       }
       // The reload itself is not a change to save.
       db.prepare('DELETE FROM _changes WHERE seq > ?').run(last);
@@ -143,6 +160,8 @@ export async function openMirror({ pool, seedFile, log = console.log }) {
       db.exec('ROLLBACK');
       throw error;
     }
+    for (const [table] of fresh) seen.set(table.name, Math.max(seen.get(table.name) ?? 0, versions.get(table.name) ?? 0));
+    return stale.length;
   }
 
   let chain = Promise.resolve();
@@ -165,5 +184,5 @@ export async function openMirror({ pool, seedFile, log = console.log }) {
     if (pending()) flush().catch(() => {});
   }, 5000);
   timer.unref();
-  return { db, flush, pending, reload, close: () => clearInterval(timer) };
+  return { db, flush, pending, sync, close: () => clearInterval(timer) };
 }
