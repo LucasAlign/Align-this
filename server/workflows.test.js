@@ -353,6 +353,51 @@ test('PostgreSQL mirror records changed rows and writes them in order', async ()
   mirror.close();
 });
 
+test('servers sharing PostgreSQL see each other\'s invites, passwords and sign-ins', async () => {
+  const { openMirror } = await import('./postgres.js');
+  const { openAccounts } = await import('./accounts.js');
+  // A stand-in for PostgreSQL: one SQLite database shared by two servers, as on Replit Autoscale.
+  const shared = new DatabaseSync(':memory:');
+  const run = (sql, params = []) => {
+    const statement = shared.prepare(sql.replace(/\$(\d+)/g, '?$1'));
+    if (/^\s*SELECT/i.test(sql)) return { rows: statement.all(...params) };
+    statement.run(...params);
+    return { rows: [] };
+  };
+  const pool = { query: async (sql, params) => run(sql, params), connect: async () => ({ query: async (sql, params) => run(sql, params), release() {} }) };
+  const boot = async () => {
+    const mirror = await openMirror({ pool, log: () => {} });
+    openStore(mirror.db);
+    const accounts = openAccounts(mirror.db);
+    await mirror.flush();
+    return { mirror, accounts, reload: () => mirror.reload(['users', 'sessions']) };
+  };
+  const a = await boot();
+  const b = await boot();
+  const { user, token } = a.accounts.invite({ name: 'Jason', email: 'jason@example.com' });
+  await a.mirror.flush();
+  await b.reload();
+  assert.ok(b.accounts.inviteFor(token), 'An invite made on one server works on the other.');
+  b.accounts.acceptInvite(token, 'first-password-1');
+  await b.mirror.flush();
+  const reset = b.accounts.reinvite(user.id).token;
+  b.accounts.acceptInvite(reset, 'second-password-2');
+  await b.mirror.flush();
+  await a.reload();
+  assert.ok(a.accounts.verify('jason@example.com', 'second-password-2'), 'A new password works on the other server.');
+  assert.equal(a.accounts.verify('jason@example.com', 'first-password-1'), null);
+  const session = a.accounts.startSession(user.id);
+  await a.mirror.flush();
+  await b.reload();
+  assert.ok(b.accounts.session(session), 'A sign-in on one server is valid on the other.');
+  assert.equal(b.mirror.pending(), 0, 'Reloading is not itself a change to save.');
+  a.accounts.invite({ name: 'Pat', email: 'pat@example.com' });
+  await a.reload();
+  assert.ok(a.accounts.list().some(item => item.name === 'Pat'), 'Changes not yet saved survive a reload.');
+  a.mirror.close();
+  b.mirror.close();
+});
+
 test('imports a staff contact and an open task so a researched prospect scores 8', async () => {
   const { scoreOrganization } = await import('../src/score.js');
   const store = openStore(':memory:');

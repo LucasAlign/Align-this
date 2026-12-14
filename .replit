@@ -32,6 +32,8 @@ localPort = 3000
 externalPort = 80
 
 [deployment]
-deploymentTarget = "cloudrun"
+# Reserved VM: one always-on copy. Autoscale ("cloudrun") runs several copies that
+# do not see each other's changes until they restart.
+deploymentTarget = "gce"
 build = "npm install --omit=dev --no-audit --no-fund"
 run = "npm start"

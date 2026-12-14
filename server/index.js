@@ -36,6 +36,7 @@ if (databaseUrl) {
   mirror = await openMirror({ pool, seedFile: filename });
 } else if (filename !== ':memory:') {
   mkdirSync(dirname(filename), { recursive: true });
+  if (process.env.REPLIT_DEPLOYMENT) console.warn('Warning: no DATABASE_URL. A published Replit app loses the SQLite file when it restarts, including invites and passwords. Add a PostgreSQL database.');
 }
 const store = openStore(mirror ? mirror.db : filename);
 const accounts = openAccounts(store.db);
@@ -127,6 +128,8 @@ const server = createServer(async (request, response) => {
       mirror.flush().catch(() => {}).finally(() => end(...args));
       return response;
     };
+    // Sign-ins, passwords and invite links may have been saved by another copy of the server.
+    await mirror.reload(['users', 'sessions']).catch(error => console.error(`Could not read accounts from PostgreSQL: ${error.message}`));
   }
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');

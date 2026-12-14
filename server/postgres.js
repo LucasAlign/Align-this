@@ -119,6 +119,32 @@ export async function openMirror({ pool, seedFile, log = console.log }) {
     return work.length;
   }
 
+  // Reload tables from PostgreSQL so this server sees what other servers saved
+  // (Replit Autoscale runs several). Rows with changes not yet saved here are kept.
+  async function reload(names) {
+    const fresh = [];
+    for (const name of names) fresh.push([byName.get(name), (await pool.query(`SELECT * FROM ${quote(name)}`)).rows]);
+    // From here on nothing awaits, so no other request runs in between.
+    const last = db.prepare('SELECT coalesce(max(seq), 0) AS n FROM _changes').get().n;
+    db.exec('BEGIN');
+    try {
+      for (const [table, rows] of fresh) {
+        const pending = new Set(db.prepare('SELECT key FROM _changes WHERE tbl = ?').all(table.name).map(row => row.key));
+        const remove = db.prepare(`DELETE FROM ${quote(table.name)} WHERE ${quote(table.key)} = ?`);
+        for (const { key } of db.prepare(`SELECT ${quote(table.key)} AS key FROM ${quote(table.name)}`).all()) {
+          if (!pending.has(key)) remove.run(key);
+        }
+        insertRows(db, table, rows.filter(row => !pending.has(row[table.key])));
+      }
+      // The reload itself is not a change to save.
+      db.prepare('DELETE FROM _changes WHERE seq > ?').run(last);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   let chain = Promise.resolve();
   let failing = false;
   const flush = () => {
@@ -139,5 +165,5 @@ export async function openMirror({ pool, seedFile, log = console.log }) {
     if (pending()) flush().catch(() => {});
   }, 5000);
   timer.unref();
-  return { db, flush, pending, close: () => clearInterval(timer) };
+  return { db, flush, pending, reload, close: () => clearInterval(timer) };
 }
