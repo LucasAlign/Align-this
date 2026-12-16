@@ -649,11 +649,12 @@ async function manageTeam(links = []) {
       <div class="entries">${links.map(linkRow).join('')}</div></section>` : ''}
     <div class="entries">
       <article><div><h3>${escape(raw.me.name)} <span class="badge green">Owner</span></h3><p>Signs in with ALIGN_USER and ALIGN_PASSWORD. Can invite and remove people.</p></div></article>
+      ${raw.linksElsewhere ? `<p class="error" role="alert">${escape(raw.linksElsewhere)}</p>` : ''}
       ${members.map(member => `<article><div><h3>${escape(member.name)} ${member.status === 'active' ? '<span class="badge">Active</span>' : '<span class="badge amber">Invited</span>'}</h3>
         <p>${escape(member.email)}${member.status === 'active' ? (member.lastSignIn ? ` · last signed in ${when(member.lastSignIn)}` : ` · joined ${when(member.activatedAt)}`) : member.inviteExpires > Date.now() ? ` · invite expires ${when(member.inviteExpires)}` : ' · invite expired'}</p></div>
-        <div class="actions">${button('reinvite', member.status === 'active' ? 'Password reset link' : 'New invite link', `data-value="${escape(member.id)}"`)}${button('remove-member', 'Remove', `data-value="${escape(member.id)}" data-name="${escape(member.name)}"`)}</div></article>`).join('')}
+        <div class="actions">${raw.linksElsewhere ? '' : button('reinvite', member.status === 'active' ? 'Password reset link' : 'New invite link', `data-value="${escape(member.id)}"`)}${button('remove-member', 'Remove', `data-value="${escape(member.id)}" data-name="${escape(member.name)}"`)}</div></article>`).join('')}
     </div>
-    <div class="actions end"><a class="button" href="/api/backup" download>Download backup</a>${button('invite', 'Invite people', 'class="primary"')}</div>`;
+    <div class="actions end"><a class="button" href="/api/backup" download>Download backup</a>${raw.linksElsewhere ? '' : button('invite', 'Invite people', 'class="primary"')}</div>`;
   dialog.setAttribute('aria-label', 'Team');
   dialog.showModal();
 }

@@ -66,7 +66,8 @@ Results are deduplicated by website domain within each app and saved with source
 - Team members can see and change everything in every app. Only the owner can invite or remove people.
 - If someone loses their link or forgets their password, click **New invite link** or **Password reset link** next to their name and send them the new link. Setting a new password signs them out on their other devices.
 - **Remove** signs the person out and stops them signing in. Their work stays.
-- Invite links use the address you're browsing from. Set `ALIGN_PUBLIC_URL` (for example `https://align.example.com`) to use a fixed address instead.
+- Invite and password reset links use the address you're browsing from. Set `ALIGN_PUBLIC_URL` (for example `https://align.example.com`) to use a fixed address instead.
+- On Replit, make invite and reset links on the published site. The workspace preview has its own database, so it won't make them: a link made there would never work on the published site.
 - Ten failed sign-ins for one email or from one address in 15 minutes blocks further tries for a while.
 
 ## Storage

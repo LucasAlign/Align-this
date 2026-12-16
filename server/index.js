@@ -93,10 +93,16 @@ const sessionCookie = (request, value, maxAge) => `align_session=${value}; Path=
 const signIn = (request, response, userId, stamp) => response.writeHead(303, {
   'Set-Cookie': sessionCookie(request, accounts.startSession(userId, stamp), 60 * 60 * 24 * 30), Location: '/',
 }).end();
-// Invite links use the address the owner is browsing from unless ALIGN_PUBLIC_URL is set.
+// Replit's workspace preview has its own database, separate from the published
+// app's, so an invite or reset link made there would never work on the
+// published site. Those links are only made by the published app.
+const workspacePreview = Boolean(process.env.REPLIT_DEV_DOMAIN) && !process.env.REPLIT_DEPLOYMENT;
+const publicUrl = process.env.ALIGN_PUBLIC_URL?.trim().replace(/\/+$/, '') || '';
+const linksElsewhere = `Make invite and password reset links on the published site${publicUrl ? ` (${publicUrl})` : ''}, not in the workspace preview. The preview has its own database, so a link made here would not work on the published site.`;
+// Invite links use the published address: ALIGN_PUBLIC_URL if set, otherwise
+// the address the published site was opened at.
 function baseUrl(request) {
-  const configured = process.env.ALIGN_PUBLIC_URL?.trim().replace(/\/+$/, '');
-  if (configured) return configured;
+  if (publicUrl) return publicUrl;
   const hostHeader = /^[a-z0-9.\-:[\]]+$/i.test(request.headers.host || '') ? request.headers.host : `localhost:${server.address().port}`;
   return `${request.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${hostHeader}`;
 }
@@ -207,6 +213,9 @@ const server = createServer(async (request, response) => {
     const ownerOnly = () => {
       if (me.role !== 'owner') throw Object.assign(new Error('Only the workspace owner can manage the team.'), { status: 403 });
     };
+    const linksHere = () => {
+      if (workspacePreview) throw Object.assign(new Error(linksElsewhere), { status: 409 });
+    };
     const withLink = ({ user: member, token }) => ({ user: member, link: `${baseUrl(request)}/invite?token=${token}`, expiresInDays: INVITE_DAYS });
     if (path === '/api/users' && method === 'GET') {
       ownerOnly();
@@ -220,7 +229,7 @@ const server = createServer(async (request, response) => {
       response.writeHead(200, { 'Content-Type': 'application/json', 'Content-Disposition': `attachment; filename="align-this-backup-${backup.savedAt.slice(0, 10)}.json"` }).end(JSON.stringify(backup));
       return;
     }
-    if (path === '/api' && method === 'GET') return json(200, { ...store.snapshot(), me: { name: me.name, email: me.email, role: me.role }, discoveryEnabled, discoverySource: useSwan ? "swan" : "brave", braveConfigured: Boolean(process.env.BRAVE_SEARCH_API_KEY), discoveryHour: hour });
+    if (path === '/api' && method === 'GET') return json(200, { ...store.snapshot(), me: { name: me.name, email: me.email, role: me.role }, linksElsewhere: workspacePreview ? linksElsewhere : '', discoveryEnabled, discoverySource: useSwan ? "swan" : "brave", braveConfigured: Boolean(process.env.BRAVE_SEARCH_API_KEY), discoveryHour: hour });
     if (!['POST', 'PUT', 'DELETE'].includes(method) || !path.startsWith('/api/')) return json(404, { error: 'Not found.' });
     if (request.headers['sec-fetch-site'] === 'cross-site' || !/^application\/json(?:;|$)/i.test(request.headers['content-type'] || '')) {
       return json(415, { error: 'Use a same-origin JSON request.' });
@@ -231,12 +240,14 @@ const server = createServer(async (request, response) => {
     if (path === '/api/apps' && method === 'POST') return json(201, store.addApp(input));
     if (path === '/api/users' && method === 'POST') {
       ownerOnly();
+      linksHere();
       return json(201, withLink(accounts.invite(input)));
     }
     const [, , resource, id, section, entryId, ...extra] = path.split('/');
     if (extra.length) return json(404, { error: 'Not found.' });
     if (resource === 'users' && id && section === 'invite' && !entryId && method === 'POST') {
       ownerOnly();
+      linksHere();
       return json(200, withLink(accounts.reinvite(id)));
     }
     if (resource === 'users' && id && !section && method === 'DELETE') {
