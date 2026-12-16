@@ -653,7 +653,7 @@ async function manageTeam(links = []) {
         <p>${escape(member.email)}${member.status === 'active' ? (member.lastSignIn ? ` · last signed in ${when(member.lastSignIn)}` : ` · joined ${when(member.activatedAt)}`) : member.inviteExpires > Date.now() ? ` · invite expires ${when(member.inviteExpires)}` : ' · invite expired'}</p></div>
         <div class="actions">${button('reinvite', member.status === 'active' ? 'Password reset link' : 'New invite link', `data-value="${escape(member.id)}"`)}${button('remove-member', 'Remove', `data-value="${escape(member.id)}" data-name="${escape(member.name)}"`)}</div></article>`).join('')}
     </div>
-    <div class="actions end">${button('invite', 'Invite people', 'class="primary"')}</div>`;
+    <div class="actions end"><a class="button" href="/api/backup" download>Download backup</a>${button('invite', 'Invite people', 'class="primary"')}</div>`;
   dialog.setAttribute('aria-label', 'Team');
   dialog.showModal();
 }

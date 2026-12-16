@@ -404,6 +404,41 @@ test('servers sharing PostgreSQL see each other\'s invites, passwords, sign-ins 
   b.mirror.close();
 });
 
+test('a save that finishes while another request reloads is not undone', async () => {
+  const { openMirror } = await import('./postgres.js');
+  const shared = new DatabaseSync(':memory:');
+  const run = (sql, params = []) => {
+    const statement = shared.prepare(sql.replace(/\$(\d+)/g, '?$1'));
+    if (/^\s*SELECT|RETURNING/i.test(sql)) return { rows: statement.all(...params) };
+    statement.run(...params);
+    return { rows: [] };
+  };
+  // Reading organizations is slow, so a save can finish while the rows are on their way.
+  const query = async (sql, params) => {
+    const result = run(sql, params);
+    await new Promise(resolve => setTimeout(resolve, /SELECT \* FROM "organizations"/.test(sql) ? 30 : 1));
+    return result;
+  };
+  const pool = { query, connect: async () => ({ query, release() {} }) };
+  const boot = async () => {
+    const mirror = await openMirror({ pool, log: () => {} });
+    const store = openStore(mirror.db);
+    await mirror.flush();
+    return { mirror, store };
+  };
+  const a = await boot();
+  const b = await boot();
+  b.store.organization({ name: 'From B', type: 'Church', scope: 'Local', state: 'PA', app: 'steward' });
+  await b.mirror.flush();
+  const reload = a.mirror.sync();
+  a.store.organization({ name: 'Saved on A', type: 'Church', scope: 'Local', state: 'PA', app: 'steward' });
+  await a.mirror.flush();
+  await reload;
+  assert.deepEqual(a.store.snapshot().organizations.map(item => item.name).sort(), ['From B', 'Saved on A']);
+  a.mirror.close();
+  b.mirror.close();
+});
+
 test('imports a staff contact and an open task so a researched prospect scores 8', async () => {
   const { scoreOrganization } = await import('../src/score.js');
   const store = openStore(':memory:');

@@ -75,6 +75,8 @@ Without `DATABASE_URL`, the workspace is a SQLite file (`data/align.sqlite`, or 
 
 - At startup the server loads every row from PostgreSQL. If PostgreSQL is empty and the SQLite file exists, the file is copied in once; the file is not used after that.
 - The server works on an in-memory copy and saves each request's changes to PostgreSQL before answering it. Background work, such as discovery, is saved within a few seconds. If PostgreSQL can't be reached, changes are queued and retried, and the console says so.
+- A published Replit app (`REPLIT_DEPLOYMENT` set) refuses to start without `DATABASE_URL`, because its files, including a SQLite file, are reset on every restart. The startup log says how many organizations it loaded.
+- The owner can download everything except accounts as one JSON file: **Team → Download backup** (`GET /api/backup`).
 - Several servers can share one database. Each save bumps a change counter per table, and before each request a server checks the counters (one small query) and reloads only the tables another server changed.
 
 ## Shared deployment

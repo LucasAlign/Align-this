@@ -134,8 +134,10 @@ export async function openMirror({ pool, seedFile, log = console.log }) {
   }
 
   // Reload the tables other servers have changed since this one last looked.
-  // Rows with changes not yet saved here are kept.
-  async function sync() {
+  // Rows with changes not yet saved here are kept. Runs only through sync()
+  // below, never alongside write(): a save finishing while the rows were being
+  // read would otherwise be undone by the older rows.
+  async function load() {
     const versions = await readVersions();
     const stale = tables.filter(table => versions.get(table.name) !== seen.get(table.name));
     if (!stale.length) return 0;
@@ -178,6 +180,19 @@ export async function openMirror({ pool, seedFile, log = console.log }) {
       throw error;
     });
     return chain;
+  };
+  // Reloads and saves take turns on the same chain. Requests that arrive
+  // while a reload is waiting to start share it.
+  let queued = null;
+  const sync = () => {
+    if (queued) return queued;
+    const run = chain.catch(() => {}).then(() => {
+      queued = null;
+      return load();
+    });
+    queued = run;
+    chain = run.catch(() => {});
+    return run;
   };
   const pending = () => db.prepare('SELECT count(*) AS n FROM _changes').get().n;
   const timer = setInterval(() => {

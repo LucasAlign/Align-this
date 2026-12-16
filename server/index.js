@@ -34,9 +34,12 @@ if (databaseUrl) {
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 3, idleTimeoutMillis: 30_000 });
   pool.on('error', error => console.error(`PostgreSQL connection error: ${error.message}`));
   mirror = await openMirror({ pool, seedFile: filename });
+} else if (process.env.REPLIT_DEPLOYMENT) {
+  // A published Replit app's files are reset on every restart and publish, so
+  // a SQLite file there loses everything. Refuse to start rather than lose work.
+  throw new Error('DATABASE_URL is not set. A published Replit app needs its PostgreSQL database: without it, everything saved is lost when the app restarts. Add a database from the Database tool and publish again.');
 } else if (filename !== ':memory:') {
   mkdirSync(dirname(filename), { recursive: true });
-  if (process.env.REPLIT_DEPLOYMENT) console.warn('Warning: no DATABASE_URL. A published Replit app loses the SQLite file when it restarts, including invites and passwords. Add a PostgreSQL database.');
 }
 const store = openStore(mirror ? mirror.db : filename);
 const accounts = openAccounts(store.db);
@@ -209,6 +212,14 @@ const server = createServer(async (request, response) => {
       ownerOnly();
       return json(200, accounts.list());
     }
+    // Everything in the workspace except accounts and sign-ins, as one JSON file.
+    if (path === '/api/backup' && method === 'GET') {
+      ownerOnly();
+      const tables = ['apps', 'organizations', 'entries', 'candidates', 'discovery_runs'];
+      const backup = { savedAt: new Date().toISOString(), tables: Object.fromEntries(tables.map(name => [name, store.db.prepare(`SELECT * FROM ${name}`).all()])) };
+      response.writeHead(200, { 'Content-Type': 'application/json', 'Content-Disposition': `attachment; filename="align-this-backup-${backup.savedAt.slice(0, 10)}.json"` }).end(JSON.stringify(backup));
+      return;
+    }
     if (path === '/api' && method === 'GET') return json(200, { ...store.snapshot(), me: { name: me.name, email: me.email, role: me.role }, discoveryEnabled, discoverySource: useSwan ? "swan" : "brave", braveConfigured: Boolean(process.env.BRAVE_SEARCH_API_KEY), discoveryHour: hour });
     if (!['POST', 'PUT', 'DELETE'].includes(method) || !path.startsWith('/api/')) return json(404, { error: 'Not found.' });
     if (request.headers['sec-fetch-site'] === 'cross-site' || !/^application\/json(?:;|$)/i.test(request.headers['content-type'] || '')) {
@@ -256,6 +267,8 @@ const server = createServer(async (request, response) => {
 });
 server.listen(Number(process.env.PORT || 3000), host, () => {
   console.log(`Align-this listening on http://${host}:${server.address().port}`);
+  const workspace = store.snapshot();
+  console.log(`Workspace: ${workspace.organizations.length} organizations, ${workspace.entries.length} notes, contacts and tasks.`);
   console.log(credentials ? `Sign-in required: owner username "${user}", ${accounts.list().filter(item => item.status === 'active').length} team member(s) with passwords.` : 'Sign-in disabled (local only).');
 });
 
